@@ -14,7 +14,12 @@ import {
 } from "../core/skip-segments.mjs";
 import { seekAmount } from "../core/hotkeys.mjs";
 import { SurfaceWatch } from "../core/surface.mjs";
-import { ChildHang } from "../core/window-life.mjs";
+import { MpvHangProbe } from "../core/window-life.mjs";
+import {
+  restartCommands,
+  restartPoint,
+  trackCommands,
+} from "../core/restart-state.mjs";
 import {
   resolveShaders,
   shaderCycle,
@@ -330,8 +335,9 @@ export class Player {
     this.connectSocket = connectSocket;
     // Corrections to MPV's window inside the surface (core/surface.mjs).
     this.surfaceWatch = new SurfaceWatch();
-    // MPV's window thread stopped pumping (issue #162, core/window-life.mjs).
-    this.childHang = new ChildHang();
+    // Whether MPV's window thread stopped pumping, reported only (issue
+    // #162, core/window-life.mjs MpvHangProbe).
+    this.hangProbe = new MpvHangProbe();
     this.host = host;
     // The display's height in pixels, for RTX upscaling's factor.
     this.displayHeight = displayHeight;
@@ -376,6 +382,9 @@ export class Player {
     separate = false,
     bufferMiB = 512,
     tags = [],
+    // A restart of the same viewing: what it carries over
+    // (core/restart-state.mjs restartPoint).
+    resume = null,
   }) {
     if (!local) webUrl(url);
     // A new viewing starts its fallbacks afresh: the compatibility steps
@@ -385,9 +394,8 @@ export class Player {
       this.stallRetries = 0;
     }
     this.surfaceWatch.reset({ keepRestart: !!safe });
-    // A restart this viewing asked for keeps its hang count (core/window-life.mjs).
-    if (safe) this.childHang.restarted();
-    else this.childHang.reset();
+    // No sample of an earlier MPV counts for this one.
+    this.hangProbe.begin(null);
     if (!existsSync(executable))
       throw new Error("لم يتم العثور على MPV. اختر ملف mpv.exe من الإعدادات.");
     // Starts are serialized: two plays close together (a double click, a
@@ -426,7 +434,10 @@ export class Player {
     // Live preferences must never re-enable RTX during a compatibility retry.
     this.compatibility = !!safe && (this.safeStage || 0) > 0;
     this.lastSaved = 0;
+    // An addon subtitle loaded again after a restart keeps its opaque key.
+    const keepSubs = resume ? this.externalSubs || new Map() : new Map();
     this.externalSubs = new Map();
+    this.pendingTracks = resume ? { point: resume, subs: keepSubs } : null;
     this.rawTracks = [];
     this.cursorHidden = false;
     this.pendingSecondary = null;
@@ -455,7 +466,8 @@ export class Player {
       },
       position: start,
       duration: 0,
-      pause: false,
+      // A restart of a paused viewing opens paused (restartCommands below).
+      pause: resume?.pause === true,
       // A built-in torrent's start (counts only), shown while loading.
       torrent: null,
       volume: initialVolume(settings),
@@ -519,6 +531,7 @@ export class Player {
       { windowsHide: false, stdio: "ignore", shell: false },
     );
     this.child = child;
+    this.hangProbe.begin({ session: token, pid: child.pid });
     let processError = false;
     let connected = false;
     child.on("error", () => {
@@ -594,6 +607,10 @@ export class Player {
     // Subscribe before loading: local/cached files can finish loading before
     // the IPC pipe opens, and file-loaded is not replayed for late clients.
     this.startWatchdog();
+    // A restart: paused, speed, volume, mute and delays as they were, set on
+    // the idle MPV so the file never plays a moment it should not.
+    if (resume)
+      for (const command of restartCommands(resume)) this.send(command);
     // MPV answers only after creating its window and graphics device, which
     // a waking or busy GPU can stretch past the usual reply time.
     const loaded = await this.request(["loadfile", url], LOAD_REPLY_MS);
@@ -848,6 +865,7 @@ export class Player {
                 }))
               : event.data;
       }
+      if (event.name === "track-list") this.restoreTracks();
       if (event.name === "chapter-list" || event.name === "duration")
         this.refreshSegments();
       if (event.name === "time-pos") {
@@ -891,6 +909,7 @@ export class Player {
       this.onState(this.state);
       this.watchVideo();
       this.fileLoaded = true;
+      this.restoreTracks();
       this.syncSurface();
     }
     // A playlist hands over to its first entry with reason "redirect": the
@@ -1045,10 +1064,12 @@ export class Player {
     if (!this.lastStart || !this.state.active) return null;
     const dolbyVision = (this.lastStart.tags || []).includes("Dolby Vision");
     this.safeStage = stage;
+    const resume = this.restartPoint();
     return this.start({
       ...this.lastStart,
-      start: Math.max(0, Number(this.state.position) || 0),
+      start: resume.position,
       startPercent: this.pendingPercent,
+      resume,
       settings: {
         ...this.lastStart.settings,
         ...safeVideo(stage, { dolbyVision }),
@@ -1057,15 +1078,41 @@ export class Player {
       separate: false,
     });
   }
-  /** The same viewing again from where it is, as it was (after a stall). */
+  /**
+   * The same viewing again from where it is, as it was: after a stall, a
+   * surface that would not take its size, or the viewer's recovery key over
+   * a hung MPV window. Paused stays paused (core/restart-state.mjs).
+   */
   restartSame() {
     if (!this.lastStart || !this.state.active) return null;
+    const resume = this.restartPoint();
     return this.start({
       ...this.lastStart,
-      start: Math.max(0, Number(this.state.position) || 0),
+      start: resume.position,
       startPercent: this.pendingPercent,
       safe: true,
+      resume,
     });
+  }
+  /** What a restart carries over; external file names stay in main. */
+  restartPoint() {
+    return restartPoint(this.state, this.rawTracks || []);
+  }
+  /**
+   * Once a restarted file's tracks are known: the audio and subtitles the
+   * viewing had, and its external subtitles loaded again. Once per start.
+   */
+  restoreTracks() {
+    const pending = this.pendingTracks;
+    if (!pending || !this.fileLoaded || !this.rawTracks?.length) return;
+    this.pendingTracks = null;
+    const { select, reload } = trackCommands(pending.point, this.rawTracks);
+    for (const command of select) this.send(command);
+    for (const { file, secondary } of reload)
+      this.addSubtitle(file, {
+        key: pending.subs.get(file)?.key,
+        secondary,
+      });
   }
   /**
    * The watchdog: a playing (not paused) viewing whose position has not
@@ -1103,18 +1150,36 @@ export class Player {
       this.restartSame()?.catch(() => {});
     }
   }
+  /** This viewing's own MPV: its start and its process. */
+  hangOwner() {
+    const pid = this.child?.pid;
+    return pid ? { session: this.startToken, pid } : null;
+  }
   /**
    * MPV's window shares Riwaq's input queue (it is a child of Riwaq's
-   * window): a hung MPV window thread holds every click in Riwaq. Checked by
-   * the watchdog, paused or not; main restarts or stops the viewing.
+   * window). Whether its thread stopped pumping is reported, never acted on
+   * by itself (core/window-life.mjs MpvHangProbe): main logs it and tells
+   * the viewer the recovery key restarts the player as it was.
    */
   checkHang() {
     if (!this.state.active || this.state.separate) return;
-    const verdict = this.childHang.note({
-      hung: !!this.host?.childHung?.(),
+    const owner = this.hangOwner();
+    if (!owner) return;
+    const verdict = this.hangProbe.note({
+      owner,
+      // Only MPV's own window of this process (video-host.mjs childHung).
+      hung: !!this.host?.childHung?.(owner.pid),
       minimized: !!this.minimizedNow?.(),
     });
     if (verdict) this.onHung?.(verdict);
+  }
+  /** A minimise, restore, sleep, wake, lock or unlock: the chain starts over. */
+  interruptHang() {
+    this.hangProbe.interrupt();
+  }
+  /** Whether this viewing's MPV window is reported hung right now. */
+  hangConfirmed() {
+    return this.hangProbe.confirmed(this.hangOwner());
   }
   checkStall(now = Date.now()) {
     const state = this.state;
@@ -1296,8 +1361,14 @@ export class Player {
     if (!this.state.active) throw new Error("لا توجد مشاهدة حالية");
     if (action === "repairControls") {
       // Inside Riwaq's window MPV is not what hid the controls: the HUD page
-      // is loaded again and the viewing goes on untouched.
+      // is loaded again and the viewing goes on untouched. Unless MPV's own
+      // window is reported hung: then the viewer's key restarts the player
+      // from the same moment, as it was (paused stays paused).
       if (!this.state.separate) {
+        if (this.hangConfirmed()) {
+          this.onEvent?.({ type: "restartHung" });
+          return this.restartSame() || Promise.resolve();
+        }
         this.onEvent?.({ type: "reloadControls" });
         return Promise.resolve();
       }

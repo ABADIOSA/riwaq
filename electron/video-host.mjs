@@ -227,15 +227,20 @@ export class VideoHost {
     }
     return null;
   }
-  /** Whether MPV's window inside the surface is hung (core/window-life.mjs). */
-  childHung() {
-    if (!this.handle) return false;
+  /**
+   * Whether MPV's window inside the surface is hung (core/window-life.mjs
+   * MpvHangProbe, a diagnostic). Only a window of the given MPV process
+   * counts: a window a retired MPV left behind, or any other, is not
+   * judged, and without a process nothing is.
+   */
+  childHung(pid) {
+    if (!this.handle || !pid) return false;
     for (
       let child = getWindow(this.handle, 5), i = 0;
       child && i < 4;
       child = getWindow(child, 2), i++
     )
-      if (isHung(child)) return true;
+      if (ownedBy(child, pid) && isHung(child)) return true;
     return false;
   }
   hide() {

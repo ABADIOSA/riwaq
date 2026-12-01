@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-  ChildHang,
   CrashGuard,
   HangWatch,
   HudKeeper,
@@ -12,7 +11,6 @@ import {
   RESTORE_PASSES,
   SettlePasses,
 } from "../core/window-life.mjs";
-import { Player } from "../electron/player.mjs";
 
 const read = (p) =>
   readFileSync(fileURLToPath(new URL(`../${p}`, import.meta.url)), "utf8");
@@ -292,53 +290,6 @@ test("a hang is waited for, offered a reload once when it lasts, and forgotten w
   assert.equal(watch.step(), "ask", "a new hang may ask again");
 });
 
-test("a hung MPV window restarts the viewing, then stops it, and is not judged while minimised", () => {
-  const hang = new ChildHang();
-  assert.equal(hang.note({ hung: true }), null);
-  assert.equal(hang.note({ hung: false }), null, "it pumped again");
-  assert.equal(hang.note({ hung: true }), null);
-  assert.equal(hang.note({ hung: true, minimized: true }), null);
-  assert.equal(hang.note({ hung: true }), "restart");
-  hang.restarted();
-  assert.equal(hang.note({ hung: true }), null);
-  assert.equal(hang.note({ hung: true }), "stop");
-  hang.reset();
-  hang.note({ hung: true });
-  assert.equal(
-    hang.note({ hung: true }),
-    "restart",
-    "a new viewing starts over",
-  );
-});
-
-test("the player's watchdog checks MPV's window, paused or not, before anything else", () => {
-  let hung = false;
-  const verdicts = [];
-  const player = new Player({
-    onState: () => {},
-    host: { childHung: () => hung, syncChild: () => null },
-  });
-  player.send = () => {};
-  player.onHung = (v) => verdicts.push(v);
-  player.state = { active: true, pause: true, position: 10, segments: [] };
-  player.fileLoaded = true;
-  player.lastMove = Date.now();
-  player.checkStall();
-  hung = true;
-  player.checkStall();
-  player.minimizedNow = () => true;
-  player.checkStall();
-  assert.deepEqual(verdicts, [], "minimised: nobody is clicking");
-  player.minimizedNow = () => false;
-  player.checkStall();
-  assert.deepEqual(verdicts, ["restart"]);
-  // MPV's own HDR window is not a child of Riwaq's: nothing to hold.
-  player.state = { ...player.state, separate: true };
-  player.checkStall();
-  player.checkStall();
-  assert.deepEqual(verdicts, ["restart"]);
-});
-
 test("main wires the keeper, the passes and the page's crash and hang handling", () => {
   const main = read("electron/main.mjs");
   // The HUD records what main asked before Windows can show it again.
@@ -372,7 +323,7 @@ test("main wires the keeper, the passes and the page's crash and hang handling",
   );
   assert.match(
     main,
-    /window\.on\("restore", \(\) => \{\n\s+windowPasses\.kick\("restore"\);/,
+    /window\.on\("restore", \(\) => \{\n\s+player\?\.interruptHang\(\);\n\s+windowPasses\.kick\("restore"\);/,
   );
   for (const event of ["resume", "unlock-screen", "suspend", "lock-screen"])
     assert.match(main, new RegExp(`powerMonitor\\.on\\("${event}"`));

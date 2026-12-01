@@ -39,6 +39,7 @@ const KINDS = new Set([
   "renderer-reload",
   "gpu-gone",
   "mpv-hung",
+  "mpv-restart",
 ]);
 
 /**
@@ -484,40 +485,89 @@ export class PageRecovery {
   }
 }
 
+/** Samples in a row before MPV's window is reported hung (2 s apart). */
+export const HANG_CONFIRM = 3;
+/** A longer gap between samples (sleep, a throttled timer) starts over. */
+export const HANG_MAX_GAP_MS = 5000;
+
 /**
- * MPV's window inside Riwaq's is a child of another process, so the two
- * threads share one input queue: if MPV's window thread stops pumping
- * messages, no click reaches Riwaq either (CLAUDE.md, "Player controls
- * freezing"). Windows calls a window hung after five seconds without
- * pumping (IsHungAppWindow, which sends no message). Seen hung on
- * `confirm` checks in a row while Riwaq is not minimised, the viewing is
- * restarted from the same moment (the old MPV is killed, which frees the
- * queue); a second hang in the same viewing stops it.
+ * Whether MPV's window inside Riwaq's has stopped pumping messages
+ * (IsHungAppWindow), as a diagnostic only (Codex's 0.58 review, P1).
+ *
+ * MPV's `--wid` window is a child of Riwaq's, so the two threads share an
+ * input queue (CLAUDE.md, "Player controls freezing"). 0.58's first
+ * candidate restarted the viewing on two hung samples and stopped it on a
+ * second hang. That was dropped:
+ * - the signal is about message pumping, not playback: MPV's window thread
+ *   waiting on a message it sent to Riwaq's own busy window reads as hung;
+ * - Windows also reports ghost windows, and a sample taken around a
+ *   minimise, a sleep or a lock could join one taken long after;
+ * - the cause #162 was traced to (the HUD returning over the window,
+ *   confirmed on Windows by Codex) is fixed without it, and no hung MPV
+ *   window has been observed;
+ * - the restart started a paused viewing playing.
+ *
+ * So a hang is only reported: once per episode, after `confirm` samples in
+ * a row from the same viewing and the same MPV process, each within
+ * `maxGap` of the last, with no minimise, restore, sleep, wake, lock,
+ * unlock, new viewing, new process or shutdown between them
+ * (`interrupt`). Main logs it and tells the viewer that the recovery key
+ * restarts the player from the same moment, as it was; nothing stops or
+ * restarts by itself.
  */
-export class ChildHang {
-  constructor({ confirm = 2 } = {}) {
+export class MpvHangProbe {
+  constructor({
+    confirm = HANG_CONFIRM,
+    maxGap = HANG_MAX_GAP_MS,
+    now = () => Date.now(),
+  } = {}) {
     this.confirm = confirm;
-    this.reset();
+    this.maxGap = maxGap;
+    this.now = now;
+    this.owner = null;
+    this.interrupt();
   }
-  reset() {
+  /** A new viewing or MPV process: earlier samples never count for it. */
+  begin(owner) {
+    this.owner = owner ? `${owner.session}:${owner.pid}` : null;
+    this.interrupt();
+  }
+  /** Anything that breaks the chain of samples (and ends a reported hang). */
+  interrupt() {
     this.seen = 0;
-    this.acted = 0;
+    this.last = null;
+    this.reported = false;
   }
-  /** Keeps the per-viewing count across the restart it asked for. */
-  restarted() {
-    this.seen = 0;
+  /** Whether a hang of this viewing's own MPV is reported and not over. */
+  confirmed(owner) {
+    return (
+      this.reported && !!owner && this.owner === `${owner.session}:${owner.pid}`
+    );
   }
-  note({ hung, minimized } = {}) {
-    if (!hung) {
-      this.seen = 0;
+  /**
+   * One sample. Returns "hung" once per episode, "recovered" when a
+   * reported hang ends, otherwise null.
+   */
+  note({ owner, hung, minimized } = {}) {
+    if (!owner || this.owner !== `${owner.session}:${owner.pid}`) return null;
+    // While minimised nobody is clicking, and Windows may report windows it
+    // hid; the chain starts over after the restore.
+    if (minimized) {
+      this.interrupt();
       return null;
     }
-    // While minimised nobody is clicking; the check resumes on restore.
-    if (minimized) return null;
-    this.seen++;
-    if (this.seen < this.confirm) return null;
-    this.seen = 0;
-    this.acted++;
-    return this.acted === 1 ? "restart" : "stop";
+    const now = this.now();
+    const gap = this.last === null ? 0 : now - this.last;
+    this.last = now;
+    if (!hung) {
+      const was = this.reported;
+      this.seen = 0;
+      this.reported = false;
+      return was ? "recovered" : null;
+    }
+    this.seen = gap > this.maxGap ? 1 : this.seen + 1;
+    if (this.reported || this.seen < this.confirm) return null;
+    this.reported = true;
+    return "hung";
   }
 }

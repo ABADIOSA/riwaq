@@ -157,7 +157,6 @@ import { homedir, totalmem } from "node:os";
 import { MusicLibrary, AUDIO_TYPES } from "./music-library.mjs";
 import { resumeStart } from "../core/resume.mjs";
 import {
-  ChildHang,
   HudKeeper,
   LifeLog,
   RESTORE_STALL_MS,
@@ -3303,14 +3302,24 @@ app
       });
       // Sleep and the lock screen (issue #162): recorded for the diagnostic;
       // waking or unlocking re-checks the windows as a restore does.
-      powerMonitor.on("suspend", () => lifeLog.add("suspend"));
-      powerMonitor.on("lock-screen", () => lifeLog.add("lock"));
+      // Each also breaks the chain of MPV hang samples: one taken before a
+      // sleep never joins one taken after it (core/window-life.mjs).
+      powerMonitor.on("suspend", () => {
+        lifeLog.add("suspend");
+        player?.interruptHang();
+      });
+      powerMonitor.on("lock-screen", () => {
+        lifeLog.add("lock");
+        player?.interruptHang();
+      });
       powerMonitor.on("resume", () => {
         lifeLog.add("resume");
+        player?.interruptHang();
         windowPasses.kick("resume");
       });
       powerMonitor.on("unlock-screen", () => {
         lifeLog.add("unlock");
+        player?.interruptHang();
         windowPasses.kick("unlock");
       });
       videoHost = new VideoHost(window);
@@ -3343,6 +3352,7 @@ app
       // the windows are checked again over the next moment and once more
       // after (core/window-life.mjs RESTORE_PASSES). Nothing takes focus.
       window.on("restore", () => {
+        player?.interruptHang();
         windowPasses.kick("restore");
         probeRestore().catch(() => {});
       });
@@ -3497,6 +3507,14 @@ app
             );
             return;
           }
+          if (event.type === "restartHung") {
+            lifeLog.add("mpv-restart", { reason: "viewer" });
+            emit(
+              "notice",
+              "أعدنا تشغيل المشغل من نفس اللحظة، بنفس حالة الإيقاف والسرعة والمسارات.",
+            );
+            return;
+          }
           if (event.type === "reloadControls") {
             closeHud();
             ensureHud();
@@ -3594,29 +3612,21 @@ app
             : `نافذة MPV كانت ${fix.from?.width ?? "?"}×${fix.from?.height ?? "?"} داخل سطح ${fix.width}×${fix.height}${fix.show ? " ومخفية" : ""}؛ صُحّحت`,
         );
       // MPV's window stopped pumping messages while it shares Riwaq's input
-      // queue: every click in Riwaq waits on it (issue #162). Restart the
-      // viewing from the same moment (the old MPV is killed), then stop it.
+      // queue (issue #162). Reported only (core/window-life.mjs
+      // MpvHangProbe): logged for the diagnostic, and the viewer is told the
+      // recovery key restarts the player from the same moment, as it was.
+      // Nothing stops or restarts by itself.
       player.minimizedNow = () => !!window?.isMinimized();
       player.onHung = (verdict) => {
-        lifeLog.add("mpv-hung", { reason: verdict });
-        logError(
-          "player",
-          "نافذة MPV توقفت عن الاستجابة، وكانت تحجز نقرات رِواق",
-        );
-        if (verdict === "restart") {
-          emit(
-            "notice",
-            "المشغل توقف عن الاستجابة، فأعدنا تشغيله من نفس اللحظة.",
-          );
-          player.restartSame()?.catch((error) => logError("player", error));
-          return;
-        }
+        if (verdict !== "hung") return;
+        lifeLog.add("mpv-hung", { reason: "reported" });
+        logError("player", "نافذة MPV لا تستجيب منذ تسع ثوانٍ على الأقل");
+        const key =
+          resolveBindings(client.state.hotkeys).recoverControls || "F8";
         emit(
           "notice",
-          "المشغل توقف عن الاستجابة مرة ثانية، فأوقفنا المشاهدة. موضعك محفوظ.",
+          `نافذة المشغل لا تستجيب. إن لم تصل نقراتك إلى رِواق، اضغط ${key} لإعادة تشغيله من نفس اللحظة كما كان.`,
         );
-        playbackRequest.cancel();
-        player.stop().catch((error) => logError("player", error));
       };
       player.onStall = ({ buffering, startup }) => {
         logError(
@@ -3676,6 +3686,7 @@ app
       setInterval(() => checkPrayer(), 15000).unref?.();
       window.on("minimize", () => {
         lifeLog.add("minimize");
+        player?.interruptHang();
         windowPasses.cancel();
         windowDrag({ phase: "end" });
         // Windows has hidden the HUD with its owner, and will show it again
@@ -3778,6 +3789,7 @@ app.on("before-quit", (event) => {
   // First: no reload of the page and no question about it while quitting,
   // however long the player, downloads and the account take to settle.
   pageRecovery?.shutdown();
+  player?.interruptHang();
   playbackRequest.cancel();
   if (closing) return;
   event.preventDefault();

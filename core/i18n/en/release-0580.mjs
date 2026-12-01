@@ -15,18 +15,19 @@ export default {
   "أعد تشغيل رِواق. إن تكرر ذلك، شغّل «تشخيص كامل» من الإعدادات وأرسل لنا التقرير.":
     "Restart Riwaq. If it happens again, run “Full diagnostic” from Settings and send us the report.",
   "أعد تشغيل رِواق": "Restart Riwaq",
-  "المشغل توقف عن الاستجابة، فأعدنا تشغيله من نفس اللحظة.":
-    "The player stopped responding, so we restarted it from the same moment.",
-  "المشغل توقف عن الاستجابة مرة ثانية، فأوقفنا المشاهدة. موضعك محفوظ.":
-    "The player stopped responding again, so we stopped playback. Your position is saved.",
+  // MPV's window reported hung: a diagnostic and the viewer's own key.
+  "نافذة المشغل لا تستجيب. إن لم تصل نقراتك إلى رِواق، اضغط {key} لإعادة تشغيله من نفس اللحظة كما كان.":
+    "The player's window is not responding. If your clicks do not reach Riwaq, press {key} to restart it from the same moment, as it was.",
+  "أعدنا تشغيل المشغل من نفس اللحظة، بنفس حالة الإيقاف والسرعة والمسارات.":
+    "We restarted the player from the same moment, with the same pause, speed and tracks.",
   // Issue #162: the error log (sanitized, local).
   "الواجهة لم تستجب خلال خمس ثوانٍ بعد استعادة النافذة":
     "The interface did not respond within five seconds of restoring the window",
   "توقفت صفحة رِواق ({name})": "Riwaq's page stopped ({name})",
   "توقفت عملية الرسوميات ({name})": "The graphics process stopped ({name})",
   "صفحة رِواق لا تستجيب": "Riwaq's page is not responding",
-  "نافذة MPV توقفت عن الاستجابة، وكانت تحجز نقرات رِواق":
-    "MPV's window stopped responding and was holding Riwaq's clicks",
+  "نافذة MPV لا تستجيب منذ تسع ثوانٍ على الأقل":
+    "MPV's window has not responded for at least nine seconds",
   // Issue #162: the full diagnostic's check.
   "الاستجابة بعد التصغير": "Responsiveness after minimising",
   "واجهة رِواق لا تستجيب الآن": "Riwaq's interface is not responding now",
