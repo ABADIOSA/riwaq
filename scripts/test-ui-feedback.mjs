@@ -1203,18 +1203,31 @@ await check(
       await hud.locator(".volume-button").focus();
       await hud.waitForTimeout(250);
       assert.ok((await fold.boundingBox()).width > 80, "open on focus");
-      // Chapters: titled, numbered when untitled, and a click seeks.
-      const names = (
-        await hud.locator(".chapter-strip .chapter").allTextContents()
-      ).map((t) => t.trim());
-      assert.deepEqual(names, ["Opening", "Journey", "Chapter 3", "Credits"]);
+      // Chapters (#140, as #163 changed them): no strip under the timeline;
+      // the playing one is a button whose list is titled, numbered when
+      // untitled, and seeks.
+      assert.equal(await hud.locator(".chapter-strip").count(), 0);
       assert.equal(
-        await hud.locator(".chapter.playing").textContent(),
+        (await hud.locator(".chapter-now").textContent()).trim(),
         "Journey",
       );
       assert.equal(await hud.locator(".hud-chapter-tick").count(), 4);
-      await hud.locator(".chapter-strip .chapter").first().click();
-      await hud.locator(".chapter-strip .chapter").nth(3).click();
+      await hud.locator(".chapter-now").click();
+      const names = (
+        await hud.locator(".chapter-menu-name").allTextContents()
+      ).map((t) => t.trim());
+      assert.deepEqual(names, ["Opening", "Journey", "Chapter 3", "Credits"]);
+      assert.equal(
+        (
+          await hud
+            .locator(".chapter-menu .is-current .chapter-menu-name")
+            .textContent()
+        ).trim(),
+        "Journey",
+      );
+      await hud.locator(".chapter-menu [role=menuitemradio]").first().click();
+      await hud.locator(".chapter-now").click();
+      await hud.locator(".chapter-menu [role=menuitemradio]").nth(3).click();
       assert.deepEqual(
         await hud.evaluate(() =>
           window.__calls

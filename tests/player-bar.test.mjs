@@ -177,7 +177,10 @@ test("both players draw the same bar, in the order the report asked (#140)", () 
       order,
       file,
     );
-    assert.match(page, /<ChapterStrip/, file);
+    // Issue #163: the chapter list beside the counter replaced the strip.
+    assert.match(page, /<ChapterMenu/, file);
+    assert.doesNotMatch(page, /<ChapterStrip|<ChapterNow/, file);
+    assert.match(page, /<SeekLabel/, file);
     assert.match(page, /<ChapterTicks/, file);
     assert.match(page, /<EndsAt/, file);
     // Stop watching stays.
@@ -320,5 +323,96 @@ test("the player menu is as wide as its longest item (#150)", () => {
   assert.doesNotMatch(
     read("src/components/PlayerMenu.jsx"),
     /Menu\.buildFromTemplate|electron/,
+  );
+});
+
+// Issue #163: one row of chapters (the ticks on the timeline), the chapter
+// under the pointer next to the preview's time, and the playing chapter as a
+// button that opens the list.
+test("the chapter strip under the timeline is gone, from code and styles (#163)", () => {
+  const bar = read("src/components/PlayerBar.jsx");
+  assert.doesNotMatch(
+    bar,
+    /export function ChapterStrip|export function ChapterNow/,
+  );
+  for (const file of ["src/player-bar.css", "src/glass.css", "src/hud.css"])
+    assert.doesNotMatch(read(file), /chapter-strip/, file);
+  // The ticks stay on the timeline in both players.
+  for (const file of [
+    "src/components/Hud.jsx",
+    "src/components/PlayerView.jsx",
+  ])
+    assert.match(read(file), /<ChapterTicks/, file);
+});
+
+test("the chapter under the pointer comes from the preview's own time (#163)", () => {
+  const hud = read("src/components/Hud.jsx");
+  // The label and the preview read the same seekHover.t.
+  assert.match(
+    hud,
+    /<SeekLabel\n\s+time=\{seekHover\.t\}\n\s+marks=\{chapters\}/,
+  );
+  assert.match(hud, /trickplay[\s\S]*seekHover\?\.t/);
+  const marks = chapterMarks(
+    [
+      { time: 0, title: "Opening" },
+      { time: 600, title: "Middle" },
+      { time: 1200, title: "" },
+    ],
+    1800,
+  );
+  // At a boundary the new chapter is the one under the pointer.
+  assert.equal(chapterAt(marks, 599.9).title, "Opening");
+  assert.equal(chapterAt(marks, 600).title, "Middle");
+  assert.equal(chapterAt(marks, 1799).index, 2);
+});
+
+test("the chapter list is one state per player, closed by a new file (#163)", () => {
+  const bar = read("src/components/PlayerBar.jsx");
+  const menu = bar.slice(bar.indexOf("export function ChapterMenu("));
+  // Its marks come from the caller's useChapters: no second chapter state.
+  assert.doesNotMatch(
+    menu.slice(0, menu.indexOf("return (")),
+    /useState|chapterMarks\(/,
+  );
+  assert.match(menu, /set\.current\?\.\(false\);\n\s+\}, \[videoId\]\);/);
+  assert.match(menu, /role="menuitemradio"/);
+  assert.match(menu, /aria-checked=\{playing\}/);
+  assert.match(menu, /aria-haspopup="menu"/);
+  assert.match(menu, /aria-expanded=\{open\}/);
+  for (const key of [
+    "Escape",
+    "ArrowDown",
+    "ArrowUp",
+    "Home",
+    "End",
+    "PageDown",
+    "PageUp",
+  ])
+    assert.ok(menu.includes(`"${key}"`), key);
+  // A pointer's pick never leaves the focus on a button (Space would press
+  // it again: docs/PLAYER-INPUT-2026-10-15.md).
+  assert.match(menu, /close\(e\.detail === 0\)/);
+  // The HUD keeps its controls up while the list is open, and the click
+  // that closes it never pauses.
+  const hud = read("src/components/Hud.jsx");
+  const shown = hud.slice(
+    hud.indexOf("const shown ="),
+    hud.indexOf("const series ="),
+  );
+  assert.match(shown, /chapterMenu/);
+  for (const handler of [
+    "const onStageClick",
+    "const onStageDouble",
+    "const onWheel",
+  ]) {
+    const body = hud.slice(hud.indexOf(handler), hud.indexOf(handler) + 500);
+    assert.match(body, /chapterMenu/, handler);
+  }
+  // The theater hides the native picture while it is open, as for its
+  // other menus.
+  assert.match(
+    read("src/components/PlayerView.jsx"),
+    /visible: !hidden && !menu && !quick && !chapterMenu/,
   );
 });

@@ -42,4 +42,9 @@ export default {
   "{n} مرة توقفت فيها عملية الرسوميات":
     "The graphics process stopped {n} times",
   "{n} مرة توقفت فيها نافذة MPV": "MPV's window stopped responding {n} times",
+  // Issue #163: the chapter list beside the counter.
+  "اعرض قائمة الفصول": "Show the chapter list",
+  "الفصل الحالي: {name}. اعرض قائمة الفصول":
+    "Current chapter: {name}. Show the chapter list",
+  الآن: "Now",
 };

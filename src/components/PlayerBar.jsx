@@ -1,9 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Volume1, Volume2, VolumeX } from "lucide-react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ChevronUp, Play, Volume1, Volume2, VolumeX } from "lucide-react";
 import VolumeSlider from "./VolumeSlider.jsx";
 import {
   chapterAt,
   chapterMarks,
+  clockTime,
   endsAt,
   timeCounter,
 } from "../../core/player-time.mjs";
@@ -12,9 +19,10 @@ import { language } from "../../core/i18n.mjs";
 /*
  * The player's bottom bar pieces (issue #140), shared by the HUD and the
  * theater so both behave the same: the time counter, the volume control
- * whose slider stays folded until wanted, the chapter strip under the
- * timeline, and the "ends at" clock. Numbers and the timeline stay
- * left-to-right in Arabic too.
+ * whose slider stays folded until wanted, the chapter ticks on the
+ * timeline, the time and chapter under the pointer, the chapter list
+ * (issue #163, which replaced the strip under the timeline) and the "ends
+ * at" clock. Numbers and the timeline stay left-to-right in Arabic too.
  */
 
 const COUNTER_KEY = "riwaq.timeCounter";
@@ -167,52 +175,236 @@ export function ChapterTicks({ marks, duration, className = "chapter-tick" }) {
     ));
 }
 
+/** A chapter's name, or its number when the file gave it none. */
+export function chapterName(mark) {
+  if (!mark) return "";
+  return mark.title || `الفصل ${mark.index + 1}`;
+}
+
 /**
- * The chapters under the timeline, each as wide as it lasts, titled when
- * there is room (always in its tooltip). The playing one is marked; a click
- * goes to a chapter's start. Untitled chapters are numbered.
+ * The time under the pointer on the timeline and, to its right, the name
+ * of the chapter at that time (issue #163). Shown under the seek preview,
+ * or on its own when there is no preview. Long names are cut with an
+ * ellipsis; the full name is in the tooltip.
  */
-export function ChapterStrip({ marks, position, duration, onSeek }) {
-  if (!marks.length || !(duration > 0)) return null;
-  const current = chapterAt(marks, position);
+export function SeekLabel({ time, marks = [], className = "", style }) {
+  const chapter = marks.length ? chapterAt(marks, time) : null;
+  const name = chapterName(chapter);
   return (
-    <div className="chapter-strip" dir="ltr" role="group" aria-label="الفصول">
-      {marks[0].start > 0 && (
-        <span
-          aria-hidden="true"
-          style={{ flexBasis: 0, flexGrow: marks[0].start }}
-        />
+    <b
+      className={`seek-label ${chapter ? "has-chapter" : ""} ${className}`}
+      dir="ltr"
+      style={style}
+    >
+      <span className="seek-label-time">{clockTime(time)}</span>
+      {chapter && (
+        <span className="seek-label-chapter" dir="auto" title={name}>
+          {name}
+        </span>
       )}
-      {marks.map((m) => {
-        const name = m.title || `الفصل ${m.index + 1}`;
-        const playing = current?.index === m.index;
-        return (
-          <button
-            key={m.index}
-            type="button"
-            className={`chapter ${playing ? "playing" : ""}`}
-            style={{ flexGrow: Math.max(0.0001, m.end - m.start) }}
-            title={name}
-            aria-label={`${name}، انتقل إلى بداية الفصل`}
-            aria-current={playing ? "true" : undefined}
-            onClick={() => onSeek?.(m.start)}
-          >
-            <span dir="auto">{name}</span>
-          </button>
-        );
-      })}
-    </div>
+    </b>
   );
 }
 
-/** The playing chapter's title beside the counter, as on YouTube. */
-export function ChapterNow({ marks, position }) {
+/**
+ * The playing chapter beside the counter (issue #163): a button that opens
+ * the list of chapters, each with its start time and name, the playing one
+ * marked. A pick seeks to its start. Arrows, Home, End and the page keys
+ * move in the list, Enter or Space picks, Escape closes; a press elsewhere
+ * or the window losing focus closes it too. The list scrolls to the
+ * playing chapter when it opens. `open` is the caller's, so the controls
+ * stay awake while it is open; a new file closes it.
+ */
+export function ChapterMenu({
+  marks,
+  position,
+  videoId,
+  open,
+  onOpenChange,
+  onSeek,
+  onDismiss,
+}) {
+  const root = useRef(null);
+  const trigger = useRef(null);
+  const set = useRef(onOpenChange);
+  set.current = onOpenChange;
+  const has = marks.length > 0;
   const current = chapterAt(marks, position);
-  if (!current) return null;
+  const close = (refocus) => {
+    set.current?.(false);
+    if (refocus) trigger.current?.focus({ preventScroll: true });
+  };
+  // A new file, or chapters gone, close a list that belonged to the old one.
+  useEffect(() => {
+    set.current?.(false);
+  }, [videoId]);
+  useEffect(() => {
+    if (open && !has) set.current?.(false);
+  }, [open, has]);
+  useEffect(() => {
+    if (!open) return;
+    const items = () => [
+      ...(root.current?.querySelectorAll('[role="menuitemradio"]') || []),
+    ];
+    const outside = (e) => {
+      if (root.current?.contains(e.target)) return;
+      onDismiss?.();
+      close(false);
+    };
+    const key = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close(true);
+        return;
+      }
+      if (!root.current?.contains(e.target)) return;
+      const moves = [
+        "ArrowDown",
+        "ArrowUp",
+        "Home",
+        "End",
+        "PageDown",
+        "PageUp",
+      ];
+      if (!moves.includes(e.key)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const list = items();
+      if (!list.length) return;
+      const at = list.indexOf(document.activeElement);
+      const page = 5;
+      const next =
+        e.key === "Home"
+          ? 0
+          : e.key === "End"
+            ? list.length - 1
+            : e.key === "PageDown"
+              ? Math.min(list.length - 1, Math.max(0, at) + page)
+              : e.key === "PageUp"
+                ? Math.max(0, at - page)
+                : (at + (e.key === "ArrowDown" ? 1 : -1) + list.length) %
+                  list.length;
+      list[next]?.focus({ preventScroll: true });
+      list[next]?.scrollIntoView?.({ block: "nearest" });
+    };
+    const blur = () => close(false);
+    // Open on the playing chapter: in view, and focused for the keyboard.
+    const frame = requestAnimationFrame(() => {
+      const box = root.current?.querySelector(".chapter-menu-list");
+      const item =
+        root.current?.querySelector('[aria-checked="true"]') || items()[0];
+      if (box && item)
+        box.scrollTop = Math.max(
+          0,
+          item.offsetTop - box.clientHeight / 2 + item.offsetHeight / 2,
+        );
+      item?.focus({ preventScroll: true });
+    });
+    document.addEventListener("pointerdown", outside, true);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", blur);
+    };
+  }, [open]);
+  // The list opens at the button's start; in a narrow window it moves back
+  // inside it (8 px from each side), whatever the reading direction.
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    if (!open) return setShift(0);
+    const box = root.current?.querySelector(".chapter-menu");
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    const left = rect.left - shift;
+    const right = rect.right - shift;
+    const room = document.documentElement.clientWidth || window.innerWidth;
+    const next = left < 8 ? 8 - left : right > room - 8 ? room - 8 - right : 0;
+    if (Math.abs(next - shift) > 0.5) setShift(next);
+  }, [open, marks.length]);
+  if (!has) return null;
+  const name = current ? chapterName(current) : "الفصول";
+  const keep = (e) => e.stopPropagation();
   return (
-    <small className="chapter-now" dir="auto">
-      {current.title || `الفصل ${current.index + 1}`}
-    </small>
+    <div
+      ref={root}
+      className={`chapter-control ${open ? "open" : ""}`}
+      onPointerUp={keep}
+      onClick={keep}
+      onDoubleClick={keep}
+      onWheel={keep}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        className="chapter-now"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="الفصول"
+        aria-label={
+          current
+            ? `الفصل الحالي: ${name}. اعرض قائمة الفصول`
+            : "اعرض قائمة الفصول"
+        }
+        onClick={() => set.current?.(!open)}
+      >
+        <span className="chapter-now-name" dir="auto">
+          {name}
+        </span>
+        <ChevronUp size={14} aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          className="chapter-menu"
+          role="menu"
+          aria-label="الفصول"
+          style={shift ? { translate: `${Math.round(shift)}px 0` } : undefined}
+        >
+          <p className="chapter-menu-heading" aria-hidden="true">
+            الفصول <small dir="ltr">{marks.length}</small>
+          </p>
+          <div className="chapter-menu-list">
+            {marks.map((m) => {
+              const playing = current?.index === m.index;
+              const label = chapterName(m);
+              return (
+                <button
+                  key={m.index}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={playing}
+                  className={playing ? "is-current" : ""}
+                  title={label}
+                  onClick={(e) => {
+                    onSeek?.(m.start);
+                    // A keyboard pick gives the focus back to the button; a
+                    // pointer's never does, so Space pauses afterwards
+                    // (docs/PLAYER-INPUT-2026-10-15.md).
+                    close(e.detail === 0);
+                  }}
+                >
+                  <span className="chapter-menu-time" dir="ltr">
+                    {clockTime(m.start)}
+                  </span>
+                  <span className="chapter-menu-name" dir="auto">
+                    {label}
+                  </span>
+                  {playing && (
+                    <span className="chapter-menu-now">
+                      <Play size={10} fill="currentColor" aria-hidden="true" />
+                      الآن
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
