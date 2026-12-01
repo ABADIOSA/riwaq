@@ -26,3 +26,5 @@ The stylesheet uses a local URL at weight 700 and limits the code points to the 
 - Headless Chromium reported the actual custom PostScript face for both scripts. All font traffic in that run stayed on loopback. The rendered labels remained visible in the offline zoom checks, with the distinct Arabic letter forms and kasra checked in the screenshots.
 - Pixel-based contrast of the name measured 16.01:1 in the tested dark theme and 17.96:1 in the tested light theme, in both languages. Forced colours and Solid mode and the 390 px drawer were exercised separately.
 - The raw screenshots and a before/after comparison are attached to the independent review. Generated images use local application builds and a synthetic catalog fixture.
+
+![Arabic and English wordmarks before and after the typeface change](release-0.58/codex-wordmark-before-after.png)
