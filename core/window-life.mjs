@@ -233,12 +233,254 @@ export class HangWatch {
   get hung() {
     return this.since !== null;
   }
+  /** Whether the hang has outlasted the grace and was not asked about yet. */
+  due() {
+    if (this.since === null || this.asked) return false;
+    return this.now() - this.since >= this.askAfter;
+  }
   /** "ask" once when the hang has outlasted the grace, otherwise null. */
   step() {
-    if (this.since === null || this.asked) return null;
-    if (this.now() - this.since < this.askAfter) return null;
+    if (!this.due()) return null;
     this.asked = true;
     return "ask";
+  }
+}
+
+/** The delay between a crash and the reload it asks for, in ms. */
+export const RELOAD_DELAY_MS = 250;
+
+/**
+ * The main page's recovery after a crash or a long hang (issue #162,
+ * Codex's 0.58 review, P1): one owner for every timer and question, so none
+ * of them outlives what it was made for.
+ *
+ * - The target is the window and its contents (`attach`). Another target,
+ *   or the window closing (`detach`), ends everything the old one started.
+ * - `shutdown()` is final: it cancels the pending reload, the hang timer
+ *   and every question, and from then on nothing reloads, asks or
+ *   relaunches. Quitting waits for the player, downloads and the account
+ *   to settle, which can take seconds; the page stays reloadable all that
+ *   time, so the check cannot rest on the moment the crash arrived.
+ * - Two generations: `page` ends at a crash, a reload, a new target and
+ *   shutdown, and owns the delayed reload after a crash and the question
+ *   that offers a restart; `hang` ends at `responsive`, a crash, a reload, a
+ *   new target and shutdown, and owns the hang timer and the reload
+ *   question. A late callback checks the generation it was made in, so a
+ *   question answered after the page came back reloads nothing, and the
+ *   late answer of an older question never clears a newer one (each holds
+ *   its own token).
+ * - A question is asked only while `canAsk()` (main: Riwaq is shown, not
+ *   minimised, and one of its windows has the focus), so it never jumps in
+ *   front of another program; it waits for `foreground()` instead.
+ * - The reload itself never focuses anything, and is the only effect apart
+ *   from a relaunch the viewer chose: playback, downloads and saved data
+ *   live in main and are left alone.
+ */
+export class PageRecovery {
+  constructor({
+    reload,
+    askReload,
+    askRestart,
+    relaunch,
+    alive = (target) => !!target,
+    canAsk = () => true,
+    log = () => {},
+    crashGuard = new CrashGuard(),
+    hangWatch = new HangWatch(),
+    reloadDelay = RELOAD_DELAY_MS,
+    stepMs = 1000,
+    timers = { setTimeout, clearTimeout, setInterval, clearInterval },
+  } = {}) {
+    Object.assign(this, {
+      effects: { reload, askReload, askRestart, relaunch },
+      alive,
+      canAsk,
+      log,
+      crashGuard,
+      hangWatch,
+      reloadDelay,
+      stepMs,
+      timers,
+    });
+    this.target = null;
+    this.closing = false;
+    this.page = 0;
+    this.hang = 0;
+    this.reloadTimer = null;
+    this.hangTimer = null;
+    // The forced end of a hung renderer this recovery asked for.
+    this.expectGone = null;
+    // A restart question waiting for Riwaq to be in front, by generation.
+    this.pendingRestart = null;
+    this.prompts = { reload: null, restart: null };
+  }
+  /** Whether `target` is still what this recovery looks after. */
+  owns(target) {
+    return (
+      !this.closing && !!target && this.target === target && this.alive(target)
+    );
+  }
+  attach(target) {
+    if (this.target === target) return;
+    this.endPage();
+    this.target = target;
+  }
+  detach(target) {
+    if (this.target !== target) return;
+    this.endPage();
+    this.target = null;
+  }
+  shutdown() {
+    if (this.closing) return;
+    this.closing = true;
+    this.endPage();
+  }
+  /** Ends the page's episode: the pending reload, the hang, any question. */
+  endPage() {
+    this.page++;
+    this.timers.clearTimeout(this.reloadTimer);
+    this.reloadTimer = null;
+    this.pendingRestart = null;
+    this.close("restart");
+    this.endHang();
+  }
+  endHang() {
+    this.hang++;
+    this.timers.clearInterval(this.hangTimer);
+    this.hangTimer = null;
+    this.close("reload");
+    this.hangWatch.responsive();
+  }
+  close(kind) {
+    const prompt = this.prompts[kind];
+    this.prompts[kind] = null;
+    prompt?.controller.abort();
+  }
+  /** `render-process-gone`. Returns what was decided, for the log and tests. */
+  gone(target, details = {}) {
+    if (this.target !== target) return "ignored";
+    const reason = String(details.reason || "");
+    this.log("renderer-gone", { reason });
+    // A restart question already on screen may still stand for this crash.
+    const restart = this.prompts.restart;
+    this.prompts.restart = null;
+    this.endPage();
+    const action =
+      this.expectGone === target
+        ? "expected"
+        : // Quitting ends the page too; nothing is reloaded or asked then.
+          this.closing
+          ? "closing"
+          : this.crashGuard.decide(details);
+    if (action === "expected") this.expectGone = null;
+    if (action === "give-up" && restart && !restart.controller.signal.aborted) {
+      restart.page = this.page;
+      this.prompts.restart = restart;
+    } else restart?.controller.abort();
+    if (action === "reload") {
+      const page = this.page;
+      const timer = this.timers.setTimeout(() => {
+        if (this.reloadTimer !== timer) return;
+        this.reloadTimer = null;
+        if (this.page !== page || !this.owns(target)) return;
+        this.reloadNow(target, "crash");
+      }, this.reloadDelay);
+      timer?.unref?.();
+      this.reloadTimer = timer;
+    } else if (action === "give-up" && !this.prompts.restart)
+      this.offerRestart();
+    return action;
+  }
+  /** Loads the page again in a fresh renderer. */
+  reloadNow(target, why) {
+    if (!this.owns(target)) return false;
+    this.log("renderer-reload", { reason: why });
+    this.endPage();
+    // A hung renderer is ended first; its exit is this recovery's own.
+    if (why === "hang") this.expectGone = target;
+    this.effects.reload?.(target, why);
+    return true;
+  }
+  /** `did-finish-load`: a forced end that never reported is forgotten. */
+  loaded(target) {
+    if (this.expectGone === target) this.expectGone = null;
+  }
+  unresponsive(target) {
+    if (!this.owns(target)) return false;
+    this.hangWatch.unresponsive();
+    if (!this.hangTimer) {
+      const hang = this.hang;
+      this.hangTimer = this.timers.setInterval(() => {
+        if (this.hang !== hang) return;
+        this.step();
+      }, this.stepMs);
+      this.hangTimer?.unref?.();
+    }
+    return true;
+  }
+  /** Returns how long the page was hung, in ms (null for another target). */
+  responsive(target) {
+    if (this.target !== target) return null;
+    const lasted = this.hangWatch.hung
+      ? this.hangWatch.now() - this.hangWatch.since
+      : 0;
+    this.endHang();
+    return lasted;
+  }
+  /** The hang timer's tick: asks once the hang has lasted, when allowed. */
+  step() {
+    if (this.closing || !this.hangWatch.hung || !this.owns(this.target)) {
+      this.endHang();
+      return null;
+    }
+    if (this.prompts.reload || !this.hangWatch.due()) return null;
+    if (!this.canAsk()) return "deferred";
+    this.hangWatch.asked = true;
+    this.ask("reload", { hang: this.hang, target: this.target });
+    return "ask";
+  }
+  /** Riwaq came to the front: a question that waited may be asked now. */
+  foreground() {
+    if (this.closing) return;
+    if (this.pendingRestart !== null && this.pendingRestart === this.page)
+      this.offerRestart();
+    if (this.hangTimer) this.step();
+  }
+  offerRestart() {
+    if (this.closing || this.prompts.restart) return;
+    if (!this.canAsk()) {
+      this.pendingRestart = this.page;
+      return;
+    }
+    this.pendingRestart = null;
+    this.ask("restart", { page: this.page, target: this.target });
+  }
+  ask(kind, bound) {
+    const controller = new AbortController();
+    const prompt = { kind, controller, ...bound };
+    this.prompts[kind] = prompt;
+    const ask =
+      kind === "reload" ? this.effects.askReload : this.effects.askRestart;
+    Promise.resolve()
+      .then(() => ask?.({ signal: controller.signal }))
+      .then(
+        (yes) => this.answered(prompt, !!yes),
+        () => this.answered(prompt, false),
+      );
+  }
+  answered(prompt, yes) {
+    // Only this question's own slot is cleared: a newer one keeps its own.
+    if (this.prompts[prompt.kind] === prompt) this.prompts[prompt.kind] = null;
+    if (!yes || prompt.controller.signal.aborted || this.closing) return;
+    if (prompt.kind === "reload") {
+      if (prompt.hang !== this.hang || !this.hangWatch.hung) return;
+      this.reloadNow(prompt.target, "hang");
+      return;
+    }
+    if (prompt.page !== this.page || !this.owns(prompt.target)) return;
+    this.closing = true;
+    this.endPage();
+    this.effects.relaunch?.();
   }
 }
 

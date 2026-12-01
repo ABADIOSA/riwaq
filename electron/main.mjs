@@ -151,14 +151,13 @@ import {
 } from "../core/nuvio.mjs";
 import { DesktopUpdates } from "./updater.mjs";
 import { probeAddons, runDiagnostics } from "./diagnose.mjs";
+import { wirePageRecovery } from "./page-recovery.mjs";
 import { ErrorLog, formatReport } from "../core/diagnose.mjs";
 import { homedir, totalmem } from "node:os";
 import { MusicLibrary, AUDIO_TYPES } from "./music-library.mjs";
 import { resumeStart } from "../core/resume.mjs";
 import {
   ChildHang,
-  CrashGuard,
-  HangWatch,
   HudKeeper,
   LifeLog,
   RESTORE_STALL_MS,
@@ -726,8 +725,9 @@ let hudIdle = false;
 // re-checks after a restore, and the main page's crashes and hangs.
 const hudKeeper = new HudKeeper();
 const lifeLog = new LifeLog();
-const crashGuard = new CrashGuard();
-const hangWatch = new HangWatch();
+// The main page's crash and hang recovery (electron/page-recovery.mjs),
+// made with the window; shut down first thing when Riwaq begins to quit.
+let pageRecovery = null;
 const windowPasses = new SettlePasses({
   run: (reason, index, total) => reconcileWindow(reason, index, total),
 });
@@ -1076,63 +1076,6 @@ async function probeRestore() {
     clearTimeout(timer);
     probing = false;
   }
-}
-let hangTimer = null;
-let hangPrompt = null;
-let reloadingPage = false;
-/** The main page answers again, or is gone: no question stays open. */
-function endHang() {
-  clearInterval(hangTimer);
-  hangTimer = null;
-  hangPrompt?.abort();
-  hangPrompt = null;
-}
-/**
- * The main page stopped answering for a long while (HangWatch): offer to
- * load it again, without a parent window, so the question never disables or
- * hides behind the window it is about. A page that answers closes it.
- */
-function askReload() {
-  if (!window || window.isDestroyed()) return endHang();
-  if (hangPrompt) return;
-  hangPrompt = new AbortController();
-  dialog
-    .showMessageBox({
-      type: "warning",
-      title: t("رِواق — Riwaq"),
-      message: t("واجهة رِواق لا تستجيب"),
-      detail: t(
-        "قد تعود وحدها بعد لحظات. إعادة تحميل الواجهة لا توقف المشاهدة ولا التنزيلات، وكل بياناتك محفوظة.",
-      ),
-      buttons: [t("انتظر"), t("أعد تحميل الواجهة")],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-      signal: hangPrompt.signal,
-    })
-    .then(({ response }) => {
-      hangPrompt = null;
-      if (response !== 1 || !hangWatch.hung) return;
-      reloadPage("hang");
-    })
-    .catch(() => {
-      hangPrompt = null;
-    });
-}
-/** Loads the main page again in a fresh renderer; state lives in main. */
-function reloadPage(why) {
-  const contents = window?.webContents;
-  if (!contents || contents.isDestroyed()) return;
-  lifeLog.add("renderer-reload", { reason: why });
-  endHang();
-  hangWatch.responsive();
-  if (why === "hang") {
-    reloadingPage = true;
-    try {
-      contents.forcefullyCrashRenderer();
-    } catch {}
-  }
-  contents.reload();
 }
 let appliedZoom = 1;
 /** The viewer's interface scale, never shrinking the layout below 980×680. */
@@ -2797,7 +2740,10 @@ const methods = {
       rendererErrors: a?.rendererErrors,
       torrentEngine: torrentHost,
       controls: controlsState,
-      lifecycle: () => ({ ...lifeLog.summary(), hung: hangWatch.hung }),
+      lifecycle: () => ({
+        ...lifeLog.summary(),
+        hung: !!pageRecovery?.hangWatch.hung,
+      }),
     });
     const text = formatReport(report, { home: homedir() });
     lastDiagnosis = { report, text };
@@ -3404,64 +3350,22 @@ app
       window.on("focus", () => {
         if (!windowPasses.busy) windowPasses.kick("focus", [0]);
       });
-      // The main page's renderer: a crash loads it again (CrashGuard), a
-      // hang is waited for and, when it lasts, a reload is offered
-      // (HangWatch). Its state lives in main, so nothing is lost but scroll.
-      window.webContents.on("render-process-gone", (_event, details) => {
-        const reason = String(details?.reason || "");
-        lifeLog.add("renderer-gone", { reason });
-        endHang();
-        hangWatch.responsive();
-        if (reloadingPage) {
-          reloadingPage = false;
-          return;
-        }
-        // Quitting ends the page too; nothing is reloaded or asked then.
-        if (closing) return;
-        const action = crashGuard.decide(details);
-        if (action === "none") return;
-        logError("window", `توقفت صفحة رِواق (${reason})`);
-        if (action === "reload")
-          setTimeout(() => {
-            if (window && !window.isDestroyed()) reloadPage("crash");
-          }, 250);
-        else
-          dialog
-            .showMessageBox({
-              type: "error",
-              title: t("رِواق — Riwaq"),
-              message: t("توقفت واجهة رِواق أكثر من مرة"),
-              detail: t(
-                "أعد تشغيل رِواق. إن تكرر ذلك، شغّل «تشخيص كامل» من الإعدادات وأرسل لنا التقرير.",
-              ),
-              buttons: [t("أعد تشغيل رِواق"), t("إغلاق")],
-              defaultId: 0,
-              cancelId: 1,
-              noLink: true,
-            })
-            .then(({ response }) => {
-              if (response !== 0) return;
-              app.relaunch();
-              app.quit();
-            })
-            .catch(() => {});
-      });
-      window.webContents.on("unresponsive", () => {
-        lifeLog.add("unresponsive");
-        logError("window", "صفحة رِواق لا تستجيب");
-        hangWatch.unresponsive();
-        if (!hangTimer)
-          hangTimer = setInterval(() => {
-            if (hangWatch.step() === "ask") askReload();
-          }, 1000);
-      });
-      window.webContents.on("responsive", () => {
-        const ms = hangWatch.responsive();
-        lifeLog.add("responsive", { ms });
-        endHang();
+      // The main page's renderer: a crash loads it again, a long hang is
+      // asked about, and neither outlives the window or the start of
+      // quitting (electron/page-recovery.mjs, core/window-life.mjs).
+      pageRecovery = wirePageRecovery({
+        window,
+        dialog,
+        t,
+        foreground: () => !!BrowserWindow.getFocusedWindow(),
+        log: (kind, data) => lifeLog.add(kind, data),
+        logError,
+        relaunch: () => {
+          app.relaunch();
+          app.quit();
+        },
       });
       window.webContents.on("did-finish-load", () => {
-        reloadingPage = false;
         appliedZoom = 0;
         applyZoom();
       });
@@ -3871,6 +3775,9 @@ app.on("will-quit", () => {
   globalShortcut.unregisterAll();
 });
 app.on("before-quit", (event) => {
+  // First: no reload of the page and no question about it while quitting,
+  // however long the player, downloads and the account take to settle.
+  pageRecovery?.shutdown();
   playbackRequest.cancel();
   if (closing) return;
   event.preventDefault();

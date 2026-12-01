@@ -376,20 +376,19 @@ test("main wires the keeper, the passes and the page's crash and hang handling",
   );
   for (const event of ["resume", "unlock-screen", "suspend", "lock-screen"])
     assert.match(main, new RegExp(`powerMonitor\\.on\\("${event}"`));
-  // Recovery is a crash's, a hang is asked about; nothing is global.
-  assert.match(main, /window\.webContents\.on\("render-process-gone"/);
-  assert.match(main, /window\.webContents\.on\("unresponsive"/);
-  assert.match(main, /window\.webContents\.on\("responsive"/);
+  // Recovery is a crash's, a hang is asked about; nothing is global. The
+  // page's recovery lives in electron/page-recovery.mjs (its behaviour is
+  // driven in tests/page-recovery.test.mjs).
+  const wiring = read("electron/page-recovery.mjs");
+  assert.match(wiring, /contents\.on\("render-process-gone"/);
+  assert.match(wiring, /contents\.on\("unresponsive"/);
+  assert.match(wiring, /contents\.on\("responsive"/);
   assert.doesNotMatch(main, /disableHardwareAcceleration/);
   assert.doesNotMatch(main, /setIgnoreMouseEvents/);
   // The questions have no parent window: a hung or covered page is never
   // also disabled by them.
-  const ask = main.slice(main.indexOf("function askReload()"));
-  assert.match(ask.slice(0, 400), /dialog\n\s+\.showMessageBox\(\{/);
-  const gone = main.slice(
-    main.indexOf('window.webContents.on("render-process-gone"'),
-  );
-  assert.match(gone.slice(0, 1200), /dialog\n\s+\.showMessageBox\(\{/);
+  for (const box of wiring.split("dialog\n").slice(1))
+    assert.match(box, /^\s+\.showMessageBox\(\{\n\s+type:/);
   // Only the HUD runs without background throttling.
   assert.equal(main.match(/backgroundThrottling: false/g).length, 1);
   // A re-check never takes focus from another application.
