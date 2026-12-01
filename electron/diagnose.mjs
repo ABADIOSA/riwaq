@@ -88,6 +88,7 @@ export async function runDiagnostics(deps) {
     rendererErrors = [],
     torrentEngine = null,
     controls = null,
+    lifecycle = null,
     fetcher = fetch,
     run = runProgram,
     userData = app.getPath("userData"),
@@ -352,6 +353,39 @@ export async function runDiagnostics(deps) {
           ? "أدوات رِواق فوق نافذة MPV الخاصة (HDR حقيقي)"
           : "أدوات رِواق فوق الصورة",
       data: c,
+    };
+  });
+
+  // Minimise, restore, sleep and lock (issue #162, core/window-life.mjs):
+  // counts and times only, recorded on this computer.
+  await add("window-life", "الاستجابة بعد التصغير", async () => {
+    const life = lifecycle?.();
+    if (!life) return { status: "skip", detail: "غير متاح في هذه النسخة" };
+    const counts = life.counts || {};
+    const n = (k) => counts[k] || 0;
+    const ms = life.restoreMs || {};
+    const problems = [];
+    if (n("restore-stalled"))
+      problems.push(`${n("restore-stalled")} استعادة لم تستجب خلالها الواجهة`);
+    if (n("unresponsive"))
+      problems.push(`${n("unresponsive")} مرة توقفت فيها الواجهة عن الاستجابة`);
+    if (n("renderer-gone"))
+      problems.push(`${n("renderer-gone")} مرة توقفت فيها صفحة رِواق`);
+    if (n("gpu-gone"))
+      problems.push(`${n("gpu-gone")} مرة توقفت فيها عملية الرسوميات`);
+    if (n("mpv-hung"))
+      problems.push(`${n("mpv-hung")} مرة توقفت فيها نافذة MPV`);
+    const fixed = n("hud-returned") + n("hud-retired");
+    const parts = [
+      `${n("minimize")} تصغير و${n("restore")} استعادة`,
+      ...(ms.samples ? [`أطول رسم بعد الاستعادة ${ms.max} ms`] : []),
+      ...(fixed ? [`${fixed} مرة أُخفيت فيها أدوات المشغل بعد الاستعادة`] : []),
+      ...problems,
+    ];
+    return {
+      status: life.hung || problems.length ? "warn" : "ok",
+      detail: life.hung ? "واجهة رِواق لا تستجيب الآن" : parts.join(" · "),
+      data: life,
     };
   });
 

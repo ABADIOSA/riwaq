@@ -14,6 +14,7 @@ import {
 } from "../core/skip-segments.mjs";
 import { seekAmount } from "../core/hotkeys.mjs";
 import { SurfaceWatch } from "../core/surface.mjs";
+import { ChildHang } from "../core/window-life.mjs";
 import {
   resolveShaders,
   shaderCycle,
@@ -329,6 +330,8 @@ export class Player {
     this.connectSocket = connectSocket;
     // Corrections to MPV's window inside the surface (core/surface.mjs).
     this.surfaceWatch = new SurfaceWatch();
+    // MPV's window thread stopped pumping (issue #162, core/window-life.mjs).
+    this.childHang = new ChildHang();
     this.host = host;
     // The display's height in pixels, for RTX upscaling's factor.
     this.displayHeight = displayHeight;
@@ -382,6 +385,9 @@ export class Player {
       this.stallRetries = 0;
     }
     this.surfaceWatch.reset({ keepRestart: !!safe });
+    // A restart this viewing asked for keeps its hang count (core/window-life.mjs).
+    if (safe) this.childHang.restarted();
+    else this.childHang.reset();
     if (!existsSync(executable))
       throw new Error("لم يتم العثور على MPV. اختر ملف mpv.exe من الإعدادات.");
     // Starts are serialized: two plays close together (a double click, a
@@ -1097,9 +1103,25 @@ export class Player {
       this.restartSame()?.catch(() => {});
     }
   }
+  /**
+   * MPV's window shares Riwaq's input queue (it is a child of Riwaq's
+   * window): a hung MPV window thread holds every click in Riwaq. Checked by
+   * the watchdog, paused or not; main restarts or stops the viewing.
+   */
+  checkHang() {
+    if (!this.state.active || this.state.separate) return;
+    const verdict = this.childHang.note({
+      hung: !!this.host?.childHung?.(),
+      minimized: !!this.minimizedNow?.(),
+    });
+    if (verdict) this.onHung?.(verdict);
+  }
   checkStall(now = Date.now()) {
     const state = this.state;
     if (!state.active) return;
+    this.checkHang();
+    // A hang recovery may have synchronously stopped this viewing.
+    if (this.state !== state || !state.active) return;
     this.syncSurface();
     // A restart may have synchronously stopped this viewing.
     if (this.state !== state || !state.active) return;

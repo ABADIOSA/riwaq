@@ -155,6 +155,15 @@ import { ErrorLog, formatReport } from "../core/diagnose.mjs";
 import { homedir, totalmem } from "node:os";
 import { MusicLibrary, AUDIO_TYPES } from "./music-library.mjs";
 import { resumeStart } from "../core/resume.mjs";
+import {
+  ChildHang,
+  CrashGuard,
+  HangWatch,
+  HudKeeper,
+  LifeLog,
+  RESTORE_STALL_MS,
+  SettlePasses,
+} from "../core/window-life.mjs";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -712,6 +721,16 @@ const hudHealth = new HudHealth();
 let surfaceShown = false;
 // Whether the HUD's controls are asleep, reported by the HUD page.
 let hudIdle = false;
+// Minimise, restore, sleep and lock (issue #162, core/window-life.mjs):
+// what main asked of the HUD apart from what Windows did to it, a few
+// re-checks after a restore, and the main page's crashes and hangs.
+const hudKeeper = new HudKeeper();
+const lifeLog = new LifeLog();
+const crashGuard = new CrashGuard();
+const hangWatch = new HangWatch();
+const windowPasses = new SettlePasses({
+  run: (reason, index, total) => reconcileWindow(reason, index, total),
+});
 let cursorCheck = () => {};
 const cursorGate = new CursorGate((visible) => {
   if (process.platform === "win32") showSystemCursor(visible);
@@ -868,8 +887,17 @@ function ensureHud() {
     placeHud();
   });
   hud.webContents.on("render-process-gone", () => closeHud());
+  // Windows shows an owned window again when its owner is restored, if it
+  // hid it at the minimise. One main did not ask for is placed again, which
+  // hides it unless a viewing needs it (core/window-life.mjs).
+  hud.on("show", () => {
+    if (hudKeeper.appeared() !== "stale") return;
+    lifeLog.add("hud-returned");
+    setTimeout(() => placeHud(), 0);
+  });
   hud.on("closed", () => {
     hud = null;
+    hudKeeper.showing(false);
     hudReady = false;
     hudHealth.reset();
     hudIdle = false;
@@ -886,6 +914,7 @@ function ensureHud() {
 function closeHud() {
   hudIdle = false;
   cursorGate.release();
+  hudKeeper.showing(false);
   if (hud && !hud.isDestroyed()) hud.destroy();
   hud = null;
   hudReady = false;
@@ -948,7 +977,12 @@ function placeHud() {
   // MPV's own controller stands in while the HUD cannot cover its window.
   if (!show) {
     player?.setCovered(false);
+    // A HUD Windows hid with its minimised owner is not "visible" here, and
+    // comes back with it: `hudKeeper` remembers that (core/window-life.mjs).
+    hudKeeper.showing(false);
     if (hud.isVisible()) hud.hide();
+    // Never leave an idle HUD above every window (MPV's true-HDR layout).
+    if (hud.isAlwaysOnTop()) hud.setAlwaysOnTop(false);
     hudIdle = false;
     cursorGate.release();
     return;
@@ -959,6 +993,7 @@ function placeHud() {
     // Placement runs on every player update; Windows is asked to move the
     // window only when its rectangle changed.
     if (!sameRect(hud.getBounds(), rect)) hud.setBounds(rect);
+    hudKeeper.showing(true);
     if (!hud.isVisible()) hud.showInactive();
     // Windows may consume the activating mouse-down of an inactive window.
     // Transfer focus while OUR player owns it, before that first press;
@@ -978,6 +1013,126 @@ function placeHud() {
     player?.setOverlay(false);
     logError("hud", error);
   }
+}
+/**
+ * One re-check of the windows after a restore, an unlock or a wake (issue
+ * #162): the HUD where a viewing needs it and nowhere else, the video
+ * surface placed again if it was hidden while the window had no client
+ * area, the window state for the title bar. Idempotent; never focuses.
+ */
+function reconcileWindow(reason, index = 0, total = 1) {
+  if (!window || window.isDestroyed() || window.isMinimized()) return;
+  if (hudKeeper.retired) {
+    hudKeeper.recreated();
+    ensureHud();
+  }
+  const state = player?.state || {};
+  if (
+    state.active &&
+    !state.separate &&
+    surfaceShown &&
+    videoHost?.last &&
+    !videoHost.visible
+  )
+    videoHost.bounds(videoHost.last);
+  placeHud();
+  cursorCheck();
+  if (index === 0) emit("window", windowState());
+  if (total > 1 && index === total - 1) hudKeeper.ownerRestored();
+}
+let probing = false;
+/**
+ * How long the restored page takes to draw a frame (local diagnostic only,
+ * core/window-life.mjs LifeLog). A page that answers its timer but draws no
+ * frame is still covered or hidden; one that answers nothing is stalled.
+ */
+async function probeRestore() {
+  const contents = window?.webContents;
+  if (probing || !contents || contents.isDestroyed()) return;
+  probing = true;
+  const began = performance.now();
+  let timer;
+  try {
+    const answer = await Promise.race([
+      contents
+        .executeJavaScript(
+          "new Promise((done) => { const t = setTimeout(() => done('timer'), 2500); requestAnimationFrame(() => { clearTimeout(t); done('frame'); }); })",
+        )
+        .catch(() => "error"),
+      new Promise((done) => {
+        timer = setTimeout(() => done("stalled"), RESTORE_STALL_MS);
+      }),
+    ]);
+    const ms = performance.now() - began;
+    if (answer === "stalled") {
+      lifeLog.add("restore-stalled", { ms });
+      logError("window", "الواجهة لم تستجب خلال خمس ثوانٍ بعد استعادة النافذة");
+    } else if (answer !== "error")
+      lifeLog.add("restore", {
+        ms,
+        ...(answer === "timer" ? { reason: "no-frame" } : {}),
+      });
+  } finally {
+    clearTimeout(timer);
+    probing = false;
+  }
+}
+let hangTimer = null;
+let hangPrompt = null;
+let reloadingPage = false;
+/** The main page answers again, or is gone: no question stays open. */
+function endHang() {
+  clearInterval(hangTimer);
+  hangTimer = null;
+  hangPrompt?.abort();
+  hangPrompt = null;
+}
+/**
+ * The main page stopped answering for a long while (HangWatch): offer to
+ * load it again, without a parent window, so the question never disables or
+ * hides behind the window it is about. A page that answers closes it.
+ */
+function askReload() {
+  if (!window || window.isDestroyed()) return endHang();
+  if (hangPrompt) return;
+  hangPrompt = new AbortController();
+  dialog
+    .showMessageBox({
+      type: "warning",
+      title: t("رِواق — Riwaq"),
+      message: t("واجهة رِواق لا تستجيب"),
+      detail: t(
+        "قد تعود وحدها بعد لحظات. إعادة تحميل الواجهة لا توقف المشاهدة ولا التنزيلات، وكل بياناتك محفوظة.",
+      ),
+      buttons: [t("انتظر"), t("أعد تحميل الواجهة")],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      signal: hangPrompt.signal,
+    })
+    .then(({ response }) => {
+      hangPrompt = null;
+      if (response !== 1 || !hangWatch.hung) return;
+      reloadPage("hang");
+    })
+    .catch(() => {
+      hangPrompt = null;
+    });
+}
+/** Loads the main page again in a fresh renderer; state lives in main. */
+function reloadPage(why) {
+  const contents = window?.webContents;
+  if (!contents || contents.isDestroyed()) return;
+  lifeLog.add("renderer-reload", { reason: why });
+  endHang();
+  hangWatch.responsive();
+  if (why === "hang") {
+    reloadingPage = true;
+    try {
+      contents.forcefullyCrashRenderer();
+    } catch {}
+  }
+  contents.reload();
 }
 let appliedZoom = 1;
 /** The viewer's interface scale, never shrinking the layout below 980×680. */
@@ -2642,6 +2797,7 @@ const methods = {
       rendererErrors: a?.rendererErrors,
       torrentEngine: torrentHost,
       controls: controlsState,
+      lifecycle: () => ({ ...lifeLog.summary(), hung: hangWatch.hung }),
     });
     const text = formatReport(report, { home: homedir() });
     lastDiagnosis = { report, text };
@@ -3199,6 +3355,18 @@ app
       powerMonitor.on("shutdown", () => {
         client.updates.sessionEnding = true;
       });
+      // Sleep and the lock screen (issue #162): recorded for the diagnostic;
+      // waking or unlocking re-checks the windows as a restore does.
+      powerMonitor.on("suspend", () => lifeLog.add("suspend"));
+      powerMonitor.on("lock-screen", () => lifeLog.add("lock"));
+      powerMonitor.on("resume", () => {
+        lifeLog.add("resume");
+        windowPasses.kick("resume");
+      });
+      powerMonitor.on("unlock-screen", () => {
+        lifeLog.add("unlock");
+        windowPasses.kick("unlock");
+      });
       videoHost = new VideoHost(window);
       // Full screen changes the client area after React measured it; the
       // surface is placed again once the window has settled.
@@ -3225,8 +3393,75 @@ app
       window.on("enter-full-screen", windowChanged);
       window.on("leave-full-screen", windowChanged);
       window.on("blur", () => windowDrag({ phase: "end" }));
-      window.on("restore", () => placeHud());
+      // Issue #162: Windows brings the HUD back by itself during a restore;
+      // the windows are checked again over the next moment and once more
+      // after (core/window-life.mjs RESTORE_PASSES). Nothing takes focus.
+      window.on("restore", () => {
+        windowPasses.kick("restore");
+        probeRestore().catch(() => {});
+      });
+      window.on("show", () => windowPasses.kick("show"));
+      window.on("focus", () => {
+        if (!windowPasses.busy) windowPasses.kick("focus", [0]);
+      });
+      // The main page's renderer: a crash loads it again (CrashGuard), a
+      // hang is waited for and, when it lasts, a reload is offered
+      // (HangWatch). Its state lives in main, so nothing is lost but scroll.
+      window.webContents.on("render-process-gone", (_event, details) => {
+        const reason = String(details?.reason || "");
+        lifeLog.add("renderer-gone", { reason });
+        endHang();
+        hangWatch.responsive();
+        if (reloadingPage) {
+          reloadingPage = false;
+          return;
+        }
+        // Quitting ends the page too; nothing is reloaded or asked then.
+        if (closing) return;
+        const action = crashGuard.decide(details);
+        if (action === "none") return;
+        logError("window", `توقفت صفحة رِواق (${reason})`);
+        if (action === "reload")
+          setTimeout(() => {
+            if (window && !window.isDestroyed()) reloadPage("crash");
+          }, 250);
+        else
+          dialog
+            .showMessageBox({
+              type: "error",
+              title: t("رِواق — Riwaq"),
+              message: t("توقفت واجهة رِواق أكثر من مرة"),
+              detail: t(
+                "أعد تشغيل رِواق. إن تكرر ذلك، شغّل «تشخيص كامل» من الإعدادات وأرسل لنا التقرير.",
+              ),
+              buttons: [t("أعد تشغيل رِواق"), t("إغلاق")],
+              defaultId: 0,
+              cancelId: 1,
+              noLink: true,
+            })
+            .then(({ response }) => {
+              if (response !== 0) return;
+              app.relaunch();
+              app.quit();
+            })
+            .catch(() => {});
+      });
+      window.webContents.on("unresponsive", () => {
+        lifeLog.add("unresponsive");
+        logError("window", "صفحة رِواق لا تستجيب");
+        hangWatch.unresponsive();
+        if (!hangTimer)
+          hangTimer = setInterval(() => {
+            if (hangWatch.step() === "ask") askReload();
+          }, 1000);
+      });
+      window.webContents.on("responsive", () => {
+        const ms = hangWatch.responsive();
+        lifeLog.add("responsive", { ms });
+        endHang();
+      });
       window.webContents.on("did-finish-load", () => {
+        reloadingPage = false;
         appliedZoom = 0;
         applyZoom();
       });
@@ -3269,6 +3504,20 @@ app
             tryNextSource();
           emit("player", s);
           placeHud();
+          // A viewing that ended while Riwaq was minimised: the HUD Windows
+          // hid with the window would come back over nothing on restore, an
+          // invisible layer taking every click (issue #162). It is closed;
+          // the restore makes a hidden one for the next viewing.
+          if (
+            ended &&
+            window &&
+            !window.isDestroyed() &&
+            hudKeeper.viewingEnded({ minimized: window.isMinimized() }) ===
+              "retire"
+          ) {
+            lifeLog.add("hud-retired");
+            closeHud();
+          }
           updatePresence();
           client.integrations.observePlayback(s);
           // At shutdown MPV exits after the window is gone: everything above
@@ -3440,6 +3689,31 @@ app
             ? "نافذة MPV ما أخذت مقاس سطح الفيديو؛ أُعيد التشغيل من نفس اللحظة"
             : `نافذة MPV كانت ${fix.from?.width ?? "?"}×${fix.from?.height ?? "?"} داخل سطح ${fix.width}×${fix.height}${fix.show ? " ومخفية" : ""}؛ صُحّحت`,
         );
+      // MPV's window stopped pumping messages while it shares Riwaq's input
+      // queue: every click in Riwaq waits on it (issue #162). Restart the
+      // viewing from the same moment (the old MPV is killed), then stop it.
+      player.minimizedNow = () => !!window?.isMinimized();
+      player.onHung = (verdict) => {
+        lifeLog.add("mpv-hung", { reason: verdict });
+        logError(
+          "player",
+          "نافذة MPV توقفت عن الاستجابة، وكانت تحجز نقرات رِواق",
+        );
+        if (verdict === "restart") {
+          emit(
+            "notice",
+            "المشغل توقف عن الاستجابة، فأعدنا تشغيله من نفس اللحظة.",
+          );
+          player.restartSame()?.catch((error) => logError("player", error));
+          return;
+        }
+        emit(
+          "notice",
+          "المشغل توقف عن الاستجابة مرة ثانية، فأوقفنا المشاهدة. موضعك محفوظ.",
+        );
+        playbackRequest.cancel();
+        player.stop().catch((error) => logError("player", error));
+      };
       player.onStall = ({ buffering, startup }) => {
         logError(
           "player",
@@ -3497,6 +3771,12 @@ app
       window.on("focus", () => client.account.nudge());
       setInterval(() => checkPrayer(), 15000).unref?.();
       window.on("minimize", () => {
+        lifeLog.add("minimize");
+        windowPasses.cancel();
+        windowDrag({ phase: "end" });
+        // Windows has hidden the HUD with its owner, and will show it again
+        // on restore if main had shown it (core/window-life.mjs HudKeeper).
+        hudKeeper.ownerMinimized();
         placeHud();
         if (
           client.state.settings.pauseOnMinimize &&
@@ -3575,6 +3855,14 @@ function cleanError(error) {
   return "تعذّر إكمال العملية. تحقق من الاتصال والإعدادات ثم أعد المحاولة.";
 }
 app.on("window-all-closed", () => app.quit());
+// Chromium's GPU process can go away while the window is minimised (a driver
+// reset, a device lost at sleep); Chromium starts it again. Recorded for the
+// diagnostic (issue #162).
+app.on("child-process-gone", (_event, details) => {
+  if (details?.type !== "GPU") return;
+  lifeLog.add("gpu-gone", { reason: String(details.reason || "") });
+  logError("gpu", `توقفت عملية الرسوميات (${details.reason || ""})`);
+});
 let closing = false;
 app.on("will-quit", () => {
   cursorGate.release();

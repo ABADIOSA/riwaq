@@ -63,6 +63,10 @@ const threadOf = user32.func(
 );
 const isWindow = user32.func("bool __stdcall IsWindow(void *h)");
 const isIconic = user32.func("bool __stdcall IsIconic(void *h)");
+// Whether Windows considers a window's thread hung (no message pumped for
+// five seconds). It reads a time stamp and sends no message, so it cannot
+// block on the hung thread itself (issue #162).
+const isHung = user32.func("bool __stdcall IsHungAppWindow(void *h)");
 const foreground = user32.func("void * __stdcall GetForegroundWindow()");
 const ownedBy = (h, pid) => {
   const out = [0];
@@ -222,6 +226,17 @@ export class VideoHost {
       return { ...fix, from: { width: size.right, height: size.bottom } };
     }
     return null;
+  }
+  /** Whether MPV's window inside the surface is hung (core/window-life.mjs). */
+  childHung() {
+    if (!this.handle) return false;
+    for (
+      let child = getWindow(this.handle, 5), i = 0;
+      child && i < 4;
+      child = getWindow(child, 2), i++
+    )
+      if (isHung(child)) return true;
+    return false;
   }
   hide() {
     if (this.handle) show(this.handle, 0);

@@ -145,3 +145,54 @@ export async function nativeHudClick(app, hud, locator, ratio = 0.5) {
   mouse(4);
   await delay(200);
 }
+/**
+ * Which of Riwaq's windows Windows hit-tests over a control of the MAIN
+ * page: "main", "hud" or "other" (issue #162: an invisible HUD left over
+ * the window after a restore takes the click). Read only; no input is sent.
+ */
+export async function nativeWindowOver(app, locator, ratio = 0.5) {
+  const box = await locator.boundingBox();
+  assert.ok(box, "the control has a visible rectangle");
+  const target = await app.evaluate(
+    ({ BrowserWindow, screen }, point) => {
+      const all = BrowserWindow.getAllWindows();
+      const handle = (w) =>
+        w ? w.getNativeWindowHandle().readBigUInt64LE().toString() : "";
+      const main = all.find((w) => !w.webContents.getURL().endsWith("#hud"));
+      const hud = all.find((w) => w.webContents.getURL().endsWith("#hud"));
+      const bounds = main.getContentBounds();
+      const scale = main.webContents.getZoomFactor();
+      return {
+        ...screen.dipToScreenPoint({
+          x: Math.round(bounds.x + point.x * scale),
+          y: Math.round(bounds.y + point.y * scale),
+        }),
+        main: handle(main),
+        hud: handle(hud),
+      };
+    },
+    { x: box.x + box.width * ratio, y: box.y + box.height / 2 },
+  );
+  const hit = String(root(at({ x: target.x, y: target.y }), 2));
+  return {
+    ...target,
+    over: hit === target.main ? "main" : hit === target.hud ? "hud" : "other",
+  };
+}
+/** A real Windows click on a control of the main page, after hit-testing it. */
+export async function nativeMainClick(app, locator, ratio = 0.5) {
+  const target = await nativeWindowOver(app, locator, ratio);
+  assert.equal(
+    target.over,
+    "main",
+    "Windows hit-tests Riwaq's main window, not a HUD or another app",
+  );
+  cursor(target.x + 3, target.y);
+  await delay(30);
+  cursor(target.x, target.y);
+  await delay(120);
+  mouse(2);
+  await delay(80);
+  mouse(4);
+  await delay(200);
+}
