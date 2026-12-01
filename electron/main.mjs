@@ -3784,11 +3784,11 @@ app.on("will-quit", () => {
   globalShortcut.unregisterAll();
 });
 app.on("before-quit", (event) => {
-  // First: no reload of the page and no question about it while quitting,
-  // however long the player, downloads and the account take to settle.
+  playbackRequest.cancel();
+  // No reload of the page and no question about it while quitting, however
+  // long the player, downloads and the account take to settle.
   pageRecovery?.shutdown();
   player?.interruptHang();
-  playbackRequest.cancel();
   if (closing) return;
   event.preventDefault();
   closing = true;

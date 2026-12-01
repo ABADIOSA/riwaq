@@ -656,7 +656,10 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   assert.match(main, /processWindow\(player\?\.child\?\.pid\)/);
   assert.match(main, /screen\.screenToDipRect\(null, r\)/);
   assert.match(main, /hud\.setAlwaysOnTop\(separate, "screen-saver"\)/);
-  assert.match(main, /if \(separate\) hud\.moveTop\(\)/);
+  // Raised over MPV's window by placement; a settle pass only while Riwaq
+  // or its MPV is in front (core/window-life.mjs hudFocusPlan, 0.58 round 2).
+  assert.match(main, /if \(plan\.raise\) hud\.moveTop\(\)/);
+  assert.match(main, /hudFocusPlan\(\{\n\s+settle,\n\s+separate,/);
   assert.match(main, /hudHealth\.usable\(player\?\.state\)/);
   assert.match(
     main,
