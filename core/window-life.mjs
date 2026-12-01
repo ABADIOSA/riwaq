@@ -44,6 +44,11 @@ const KINDS = new Set([
   "responsive",
   "renderer-gone",
   "renderer-reload",
+  // An explicit recovery of a hung page (PageRecovery.recover): loaded in a
+  // new renderer, gave up (a restart is offered), or ended by something else.
+  "renderer-restored",
+  "renderer-recovery-failed",
+  "renderer-recovery-cancelled",
   "gpu-gone",
   "mpv-hung",
   "mpv-restart",
@@ -360,19 +365,26 @@ export class HangWatch {
 
 /** The delay between a crash and the reload it asks for, in ms. */
 export const RELOAD_DELAY_MS = 250;
+/** How long the forced end of a hung renderer may take to be reported. */
+export const TERMINATE_MS = 3000;
+/** How long the reload of an explicit recovery may take to finish. */
+export const RECOVER_LOAD_MS = 15000;
+/** Reloads one explicit recovery may try before it offers a restart. */
+export const RECOVER_ATTEMPTS = 2;
 
 /**
  * The main page's recovery after a crash or a long hang (issue #162,
- * Codex's 0.58 review, P1): one owner for every timer and question, so none
+ * Codex's 0.58 reviews, P1): one owner for every timer and question, so none
  * of them outlives what it was made for.
  *
  * - The target is the window and its contents (`attach`). Another target,
  *   or the window closing (`detach`), ends everything the old one started.
- * - `shutdown()` is final: it cancels the pending reload, the hang timer
- *   and every question, and from then on nothing reloads, asks or
- *   relaunches. Quitting waits for the player, downloads and the account
- *   to settle, which can take seconds; the page stays reloadable all that
- *   time, so the check cannot rest on the moment the crash arrived.
+ * - `shutdown()` is final: it cancels the pending reload, the hang timer,
+ *   every question and an explicit recovery in progress, and from then on
+ *   nothing reloads, asks or relaunches. Quitting waits for the player,
+ *   downloads and the account to settle, which can take seconds; the page
+ *   stays reloadable all that time, so the check cannot rest on the moment
+ *   the crash arrived.
  * - Two generations: `page` ends at a crash, a reload, a new target and
  *   shutdown, and owns the delayed reload after a crash and the question
  *   that offers a restart; `hang` ends at `responsive`, a crash, a reload, a
@@ -387,10 +399,41 @@ export const RELOAD_DELAY_MS = 250;
  * - The reload itself never focuses anything, and is the only effect apart
  *   from a relaunch the viewer chose: playback, downloads and saved data
  *   live in main and are left alone.
+ *
+ * Reloading a hung page (the viewer's "reload", `recover`) is an owned
+ * operation, `this.op` (Codex's second 0.58 review, P1). 0.58's candidate
+ * asked Chromium to end the hung renderer and reloaded in the same breath;
+ * on Windows (Electron 44.9.3) that reload was lost, the exit arrived after
+ * it, was taken as the recovery's own and consumed, and the page stayed
+ * crashed. Now each step waits for the one before it:
+ *
+ *   terminating → (render-process-gone observed) → terminated
+ *     → (RELOAD_DELAY_MS, the path an ordinary crash already takes) →
+ *   reloading → (did-finish-load in a live renderer) → restored
+ *
+ * - The operation is registered before the renderer is ended, so an exit
+ *   reported while `terminate` is still running is recognised; a renderer
+ *   already gone skips the ending.
+ * - Only the operation's own target, in `terminating` or `terminated`, may
+ *   take an exit as its own; nothing it takes counts against the crash
+ *   budget. An exit while `reloading` is the new renderer crashing: the
+ *   operation ends and the crash is judged like any other.
+ * - Every step is bounded: no reported exit within TERMINATE_MS (and the
+ *   renderer still alive) fails; a reload that did not finish within
+ *   RECOVER_LOAD_MS, or failed to load, is tried again after the delay, at
+ *   most RECOVER_ATTEMPTS reloads in all. A failure offers a restart (the
+ *   same deferred question as repeated crashes, worded for this case),
+ *   which a later successful load closes again; nothing loops.
+ * - One operation at a time: a second request while one runs is refused.
+ *   A new target, the window closing, shutdown and any `endPage` cancel it,
+ *   and every timer checks that its operation is still the current one.
+ * - While it runs, hang reports of the dying or loading page start nothing.
  */
 export class PageRecovery {
   constructor({
     reload,
+    terminate,
+    crashed = () => false,
     askReload,
     askRestart,
     relaunch,
@@ -400,18 +443,27 @@ export class PageRecovery {
     crashGuard = new CrashGuard(),
     hangWatch = new HangWatch(),
     reloadDelay = RELOAD_DELAY_MS,
+    terminateMs = TERMINATE_MS,
+    loadMs = RECOVER_LOAD_MS,
+    attempts = RECOVER_ATTEMPTS,
     stepMs = 1000,
+    now = () => Date.now(),
     timers = { setTimeout, clearTimeout, setInterval, clearInterval },
   } = {}) {
     Object.assign(this, {
-      effects: { reload, askReload, askRestart, relaunch },
+      effects: { reload, terminate, askReload, askRestart, relaunch },
+      crashed,
       alive,
       canAsk,
       log,
       crashGuard,
       hangWatch,
       reloadDelay,
+      terminateMs,
+      loadMs,
+      attempts,
       stepMs,
+      now,
       timers,
     });
     this.target = null;
@@ -420,9 +472,10 @@ export class PageRecovery {
     this.hang = 0;
     this.reloadTimer = null;
     this.hangTimer = null;
-    // The forced end of a hung renderer this recovery asked for.
-    this.expectGone = null;
-    // A restart question waiting for Riwaq to be in front, by generation.
+    // The explicit recovery in progress, and the last one's number.
+    this.op = null;
+    this.ops = 0;
+    // A restart question waiting for Riwaq to be in front: { page, why }.
     this.pendingRestart = null;
     this.prompts = { reload: null, restart: null };
   }
@@ -431,6 +484,14 @@ export class PageRecovery {
     return (
       !this.closing && !!target && this.target === target && this.alive(target)
     );
+  }
+  /** Whether the target's renderer is gone (Electron's `isCrashed`). */
+  dead(target) {
+    try {
+      return !!this.crashed(target);
+    } catch {
+      return false;
+    }
   }
   attach(target) {
     if (this.target === target) return;
@@ -447,7 +508,10 @@ export class PageRecovery {
     this.closing = true;
     this.endPage();
   }
-  /** Ends the page's episode: the pending reload, the hang, any question. */
+  /**
+   * Ends the page's episode: the pending reload, the hang, any question and
+   * an explicit recovery in progress.
+   */
   endPage() {
     this.page++;
     this.timers.clearTimeout(this.reloadTimer);
@@ -455,6 +519,7 @@ export class PageRecovery {
     this.pendingRestart = null;
     this.close("restart");
     this.endHang();
+    if (this.op) this.endRecovery(this.op, "cancelled");
   }
   endHang() {
     this.hang++;
@@ -473,18 +538,23 @@ export class PageRecovery {
     if (this.target !== target) return "ignored";
     const reason = String(details.reason || "");
     this.log("renderer-gone", { reason });
+    const op = this.op;
+    if (op && op.target === target) {
+      // The exit an explicit recovery asked for, or a repeat report of it
+      // before its reload: never a crash of its own.
+      if (op.state === "terminating" || op.state === "terminated") {
+        this.terminated(op);
+        return "expected";
+      }
+      // The new renderer died while loading: an ordinary crash, below.
+      this.endRecovery(op, "crashed");
+    }
     // A restart question already on screen may still stand for this crash.
     const restart = this.prompts.restart;
     this.prompts.restart = null;
     this.endPage();
-    const action =
-      this.expectGone === target
-        ? "expected"
-        : // Quitting ends the page too; nothing is reloaded or asked then.
-          this.closing
-          ? "closing"
-          : this.crashGuard.decide(details);
-    if (action === "expected") this.expectGone = null;
+    // Quitting ends the page too; nothing is reloaded or asked then.
+    const action = this.closing ? "closing" : this.crashGuard.decide(details);
     if (action === "give-up" && restart && !restart.controller.signal.aborted) {
       restart.page = this.page;
       this.prompts.restart = restart;
@@ -500,25 +570,148 @@ export class PageRecovery {
       timer?.unref?.();
       this.reloadTimer = timer;
     } else if (action === "give-up" && !this.prompts.restart)
-      this.offerRestart();
+      this.offerRestart("crashes");
     return action;
   }
-  /** Loads the page again in a fresh renderer. */
+  /**
+   * Loads the page again in a fresh renderer: at once after a crash (whose
+   * renderer is already gone), through `recover` for a hung page.
+   */
   reloadNow(target, why) {
+    if (why === "hang") return this.recover(target);
     if (!this.owns(target)) return false;
     this.log("renderer-reload", { reason: why });
     this.endPage();
-    // A hung renderer is ended first; its exit is this recovery's own.
-    if (why === "hang") this.expectGone = target;
     this.effects.reload?.(target, why);
     return true;
   }
-  /** `did-finish-load`: a forced end that never reported is forgotten. */
+  /**
+   * The viewer chose to reload a hung page: end its renderer, wait for that
+   * exit to be reported, then reload, then wait for the page to load (see
+   * the class comment). Returns false when refused (another target, quitting,
+   * or a recovery already running).
+   */
+  recover(target) {
+    if (!this.owns(target) || this.op) return false;
+    this.log("renderer-reload", { reason: "hang" });
+    this.endPage();
+    const op = {
+      id: ++this.ops,
+      target,
+      state: "terminating",
+      tries: 0,
+      timer: null,
+      began: this.now(),
+    };
+    this.op = op;
+    if (this.dead(target)) {
+      this.terminated(op);
+      return true;
+    }
+    try {
+      this.effects.terminate?.(target);
+    } catch {
+      /* Judged below and by the deadline: a renderer may already be gone. */
+    }
+    // The exit may have been reported during `terminate` itself.
+    if (this.op === op && op.state === "terminating")
+      this.arm(op, this.terminateMs, () => {
+        if (this.dead(op.target)) this.terminated(op);
+        else this.failRecovery(op, "terminate");
+      });
+    return true;
+  }
+  /** The recovery's renderer is gone: its reload follows after the delay. */
+  terminated(op) {
+    if (this.op !== op || op.state !== "terminating") return;
+    op.state = "terminated";
+    this.arm(op, this.reloadDelay, () => this.reloadFor(op));
+  }
+  reloadFor(op) {
+    if (this.op !== op) return;
+    if (!this.owns(op.target)) {
+      this.endRecovery(op, "cancelled");
+      return;
+    }
+    op.state = "reloading";
+    op.tries++;
+    if (op.tries > 1) this.log("renderer-reload", { reason: "retry" });
+    try {
+      this.effects.reload?.(op.target, "hang");
+    } catch {
+      /* The deadline below judges it. */
+    }
+    if (this.op === op) this.arm(op, this.loadMs, () => this.reloadFailed(op));
+  }
+  /** The reload did not finish in time, or failed to load. */
+  reloadFailed(op) {
+    if (this.op !== op || op.state !== "reloading") return;
+    if (!this.owns(op.target)) {
+      this.endRecovery(op, "cancelled");
+      return;
+    }
+    if (op.tries < this.attempts) {
+      op.state = "terminated";
+      this.arm(op, this.reloadDelay, () => this.reloadFor(op));
+      return;
+    }
+    this.failRecovery(op, "reload");
+  }
+  /** `did-finish-load`: an explicit recovery's reload in a live renderer. */
   loaded(target) {
-    if (this.expectGone === target) this.expectGone = null;
+    if (this.target !== target || this.dead(target)) return false;
+    const op = this.op;
+    if (!op) {
+      // The page loaded after all: a failed recovery's restart question no
+      // longer stands.
+      if (this.pendingRestart?.why === "failed") this.pendingRestart = null;
+      if (this.prompts.restart?.why === "failed") this.close("restart");
+      return false;
+    }
+    if (op.target !== target || op.state !== "reloading") return false;
+    this.log("renderer-restored", { ms: this.now() - op.began });
+    this.endRecovery(op);
+    return true;
+  }
+  /** `did-fail-load` of the main frame (not an aborted navigation). */
+  loadFailed(target) {
+    const op = this.op;
+    if (!op || op.target !== target || op.state !== "reloading") return false;
+    this.reloadFailed(op);
+    return true;
+  }
+  /** Every step of the operation holds one timer, replaced at each step. */
+  arm(op, ms, fn) {
+    this.timers.clearTimeout(op.timer);
+    const timer = this.timers.setTimeout(() => {
+      if (this.op !== op || op.timer !== timer) return;
+      op.timer = null;
+      fn();
+    }, ms);
+    timer?.unref?.();
+    op.timer = timer;
+  }
+  endRecovery(op, outcome) {
+    if (this.op !== op) return;
+    this.timers.clearTimeout(op.timer);
+    op.timer = null;
+    this.op = null;
+    op.state = outcome || "restored";
+    if (outcome) this.log("renderer-recovery-cancelled", { reason: outcome });
+  }
+  /** A bounded end: the page did not come back; a restart is offered. */
+  failRecovery(op, why) {
+    if (this.op !== op) return;
+    this.timers.clearTimeout(op.timer);
+    op.timer = null;
+    this.op = null;
+    op.state = "failed";
+    this.log("renderer-recovery-failed", { reason: why });
+    this.offerRestart("failed");
   }
   unresponsive(target) {
-    if (!this.owns(target)) return false;
+    // A recovery in progress owns the page until it loads or ends.
+    if (!this.owns(target) || this.op) return false;
     this.hangWatch.unresponsive();
     if (!this.hangTimer) {
       const hang = this.hang;
@@ -541,7 +734,12 @@ export class PageRecovery {
   }
   /** The hang timer's tick: asks once the hang has lasted, when allowed. */
   step() {
-    if (this.closing || !this.hangWatch.hung || !this.owns(this.target)) {
+    if (
+      this.closing ||
+      this.op ||
+      !this.hangWatch.hung ||
+      !this.owns(this.target)
+    ) {
       this.endHang();
       return null;
     }
@@ -554,18 +752,19 @@ export class PageRecovery {
   /** Riwaq came to the front: a question that waited may be asked now. */
   foreground() {
     if (this.closing) return;
-    if (this.pendingRestart !== null && this.pendingRestart === this.page)
-      this.offerRestart();
+    const waiting = this.pendingRestart;
+    if (waiting && waiting.page === this.page) this.offerRestart(waiting.why);
     if (this.hangTimer) this.step();
   }
-  offerRestart() {
+  /** `why`: "crashes" (too many in a row) or "failed" (a recovery failed). */
+  offerRestart(why = "crashes") {
     if (this.closing || this.prompts.restart) return;
     if (!this.canAsk()) {
-      this.pendingRestart = this.page;
+      this.pendingRestart = { page: this.page, why };
       return;
     }
     this.pendingRestart = null;
-    this.ask("restart", { page: this.page, target: this.target });
+    this.ask("restart", { page: this.page, target: this.target, why });
   }
   ask(kind, bound) {
     const controller = new AbortController();
@@ -574,7 +773,7 @@ export class PageRecovery {
     const ask =
       kind === "reload" ? this.effects.askReload : this.effects.askRestart;
     Promise.resolve()
-      .then(() => ask?.({ signal: controller.signal }))
+      .then(() => ask?.({ signal: controller.signal, why: bound.why }))
       .then(
         (yes) => this.answered(prompt, !!yes),
         () => this.answered(prompt, false),
@@ -586,7 +785,7 @@ export class PageRecovery {
     if (!yes || prompt.controller.signal.aborted || this.closing) return;
     if (prompt.kind === "reload") {
       if (prompt.hang !== this.hang || !this.hangWatch.hung) return;
-      this.reloadNow(prompt.target, "hang");
+      this.recover(prompt.target);
       return;
     }
     if (prompt.page !== this.page || !this.owns(prompt.target)) return;

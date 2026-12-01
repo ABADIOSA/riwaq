@@ -373,6 +373,10 @@ export async function runDiagnostics(deps) {
       problems.push(`${n("unresponsive")} مرة توقفت فيها الواجهة عن الاستجابة`);
     if (n("renderer-gone"))
       problems.push(`${n("renderer-gone")} مرة توقفت فيها صفحة رِواق`);
+    if (n("renderer-recovery-failed"))
+      problems.push(
+        `${n("renderer-recovery-failed")} مرة تعذّرت فيها إعادة تحميل الواجهة`,
+      );
     if (n("gpu-gone"))
       problems.push(`${n("gpu-gone")} مرة توقفت فيها عملية الرسوميات`);
     if (n("mpv-hung"))

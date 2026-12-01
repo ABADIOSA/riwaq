@@ -12,6 +12,7 @@ export default {
   انتظر: "Wait",
   "أعد تحميل الواجهة": "Reload the interface",
   "توقفت واجهة رِواق أكثر من مرة": "Riwaq's interface stopped more than once",
+  "تعذّرت إعادة تحميل واجهة رِواق": "Riwaq's interface could not be reloaded",
   "أعد تشغيل رِواق. إن تكرر ذلك، شغّل «تشخيص كامل» من الإعدادات وأرسل لنا التقرير.":
     "Restart Riwaq. If it happens again, run “Full diagnostic” from Settings and send us the report.",
   "أعد تشغيل رِواق": "Restart Riwaq",
@@ -44,6 +45,8 @@ export default {
   "{n} مرة توقفت فيها الواجهة عن الاستجابة":
     "The interface stopped responding {n} times",
   "{n} مرة توقفت فيها صفحة رِواق": "Riwaq's page stopped {n} times",
+  "{n} مرة تعذّرت فيها إعادة تحميل الواجهة":
+    "The interface could not be reloaded {n} times",
   "{n} مرة توقفت فيها عملية الرسوميات":
     "The graphics process stopped {n} times",
   "{n} مرة توقفت فيها نافذة MPV": "MPV's window stopped responding {n} times",

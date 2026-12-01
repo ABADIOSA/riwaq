@@ -1,8 +1,10 @@
 /**
  * Wires the main page's recovery (core/window-life.mjs PageRecovery) to a
- * BrowserWindow: a crash reloads the page, a long hang is asked about, and
- * nothing of either runs once the window closes or the app begins to quit
- * (issue #162; Codex's 0.58 review, P1).
+ * BrowserWindow: a crash reloads the page, a long hang is asked about and,
+ * when the viewer chooses, reloaded through an owned recovery that ends the
+ * renderer, waits for its exit, reloads and waits for the load; nothing of
+ * either runs once the window closes or the app begins to quit (issue #162;
+ * Codex's 0.58 reviews, P1).
  *
  * Electron is passed in, not imported, so the wiring itself runs in tests
  * with fake windows, contents and dialogs (tests/page-recovery.test.mjs).
@@ -48,15 +50,13 @@ export function wirePageRecovery({
       window.isVisible() &&
       !window.isMinimized() &&
       !!foreground(),
-    reload: (who, why) => {
-      if (why === "hang")
-        try {
-          who.contents.forcefullyCrashRenderer();
-        } catch {
-          /* Already gone: the reload below starts a new one. */
-        }
-      who.contents.reload();
-    },
+    // An explicit recovery ends the hung renderer, waits for that exit to
+    // be reported, and only then reloads (core/window-life.mjs
+    // PageRecovery.recover): reloading in the same breath was lost on
+    // Windows and left the page crashed (Codex's second 0.58 review, P1).
+    terminate: (who) => who.contents.forcefullyCrashRenderer(),
+    crashed: (who) => who.contents.isCrashed(),
+    reload: (who) => who.contents.reload(),
     // Without a parent window, so the question never disables or hides
     // behind the window it is about. The signal closes it when the page
     // answers again, crashes, is replaced, or Riwaq begins to quit.
@@ -76,12 +76,15 @@ export function wirePageRecovery({
           signal,
         })
         .then(({ response }) => response === 1),
-    askRestart: ({ signal }) =>
+    askRestart: ({ signal, why }) =>
       dialog
         .showMessageBox({
           type: "error",
           title,
-          message: t("توقفت واجهة رِواق أكثر من مرة"),
+          message:
+            why === "failed"
+              ? t("تعذّرت إعادة تحميل واجهة رِواق")
+              : t("توقفت واجهة رِواق أكثر من مرة"),
           detail: t(
             "أعد تشغيل رِواق. إن تكرر ذلك، شغّل «تشخيص كامل» من الإعدادات وأرسل لنا التقرير.",
           ),
@@ -111,6 +114,10 @@ export function wirePageRecovery({
     if (ms !== null) log("responsive", { ms });
   });
   contents.on("did-finish-load", () => recovery.loaded(target));
+  // A main-frame load that failed (not one a newer navigation aborted, -3).
+  contents.on("did-fail-load", (_event, code, _text, _url, mainFrame) => {
+    if (mainFrame !== false && code !== -3) recovery.loadFailed(target);
+  });
   const front = () => recovery.foreground();
   window.on("focus", front);
   window.on("restore", front);
