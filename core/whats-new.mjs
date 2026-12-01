@@ -7,6 +7,31 @@
 
 export const WHATS_NEW = [
   {
+    version: "0.58.0",
+    title: "رِواق يبقى متجاوبًا، وفصول أوضح",
+    items: [
+      "بعد تصغير رِواق ثم إعادته تبقى الواجهة تستجيب للنقر: أدوات المشغل الشفافة لم تعد ترجع فوق الصفحة بعد انتهاء المشاهدة وأنت خارج البرنامج.",
+      "إن توقف المشغل عن الاستجابة وحجز النقرات يُعاد تشغيله من نفس اللحظة، وإن تعطلت الواجهة تُحمَّل من جديد، وإن طال تعليقها نسألك قبل إعادة تحميلها.",
+      "الفصول في سطر واحد: أُزيل شريط أسماء الفصول تحت شريط التقديم، وتبقى الفواصل عليه.",
+      "عند المرور على شريط التقديم يظهر اسم الفصل يمين الوقت تحت المعاينة.",
+      "اسم الفصل الحالي صار زرًا يفتح قائمة كل الفصول بوقت بدايتها، والفصل الحالي مميَّز، وتعمل بالأسهم وEnter وEscape.",
+      "زجاج أدق: حافة علوية يلمسها الضوء وظل خفيف في أسفلها، وحافة لامعة للقوائم والنوافذ، وحالات موحّدة لكل أزرار شريط المشغل.",
+      "التشخيص الكامل يعرض «الاستجابة بعد التصغير»: مرات التصغير والاستعادة وزمن أول رسم بعدها، محفوظة على جهازك فقط.",
+    ],
+    en: {
+      title: "Riwaq stays responsive, and clearer chapters",
+      items: [
+        "After minimising Riwaq and coming back, the window answers clicks again: the transparent player controls no longer return over the page when a viewing ended while you were away.",
+        "If the player stops responding and holds your clicks, it restarts from the same moment; if the interface crashes it reloads; if it hangs for long, Riwaq asks before reloading it.",
+        "Chapters in one row: the strip of chapter names under the timeline is gone, and the dividers on the timeline stay.",
+        "Hovering the timeline shows the chapter's name right of the time, under the preview.",
+        "The current chapter's name is a button that opens every chapter with its start time, the current one marked; arrows, Enter and Escape work in it.",
+        "Finer glass: a top edge that catches the light with a faint shade at the foot, a bright rim on menus and dialogs, and one set of states for every player bar control.",
+        "The full diagnostic shows “Responsiveness after minimising”: minimises, restores and the time to the first frame after each, kept on your computer only.",
+      ],
+    },
+  },
+  {
     version: "0.57.0",
     title: "زجاج أوضح، وشعار رِواق، وترجمة واحدة",
     items: [

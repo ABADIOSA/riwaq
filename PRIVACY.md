@@ -1,6 +1,6 @@
 # Riwaq Privacy Policy
 
-**Version 1.3 · Effective 21 November 2026** · [النسخة العربية](PRIVACY.ar.md)
+**Version 1.4 · Effective 1 December 2026** · [النسخة العربية](PRIVACY.ar.md)
 
 This policy explains what information the Riwaq app handles, where it goes and what you can do about it. It describes the Riwaq desktop app for Windows, the Riwaq web edition and the optional Riwaq account service, as they exist in the version of the code published alongside this file.
 
@@ -40,6 +40,7 @@ Unless you turn on a feature that sends it somewhere (sections 4 and 5), the fol
 | Subtitle files you save from the player menu | Where you choose in the Save dialog; Riwaq keeps no record of them. The file is fetched from the same addon address the player uses, or copied from a subtitle file you opened |
 | Pictures you choose from your computer for a collection or folder (cover, moving GIF, backdrop, logo) | A copy in Riwaq's folder (`collection-art`), named by a random ID; in the web edition, your browser's IndexedDB. Never in backups, the account or a Nuvio export |
 | Error log for the diagnostic report | Memory only, cleared when the app closes |
+| Window events for the diagnostic report (minimise, restore, sleep, lock; the time to redraw after a restore; interface, graphics or player failures): event names and times only | Memory only (the last 40), cleared when the app closes |
 
 **Encryption on the device.** On Windows, Riwaq's state is encrypted with Electron `safeStorage`, which uses Windows DPAPI tied to your Windows account; Riwaq refuses to store it unencrypted. In the web edition, state is sealed with AES-256-GCM under a non-extractable WebCrypto key kept in your browser's IndexedDB; a browser that cannot do this keeps nothing. Downloads, screenshots and caches are ordinary files protected by your operating system's file permissions, not by Riwaq's encryption.
 
