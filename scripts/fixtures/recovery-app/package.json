@@ -1,0 +1,6 @@
+{
+  "name": "riwaq-recovery-fixture",
+  "private": true,
+  "main": "main.mjs",
+  "type": "module"
+}

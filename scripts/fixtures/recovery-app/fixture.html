@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Riwaq recovery fixture</title>
+    <style>
+      body {
+        margin: 0;
+        font: 16px sans-serif;
+        background: #101418;
+        color: #eee;
+      }
+      button {
+        position: fixed;
+        left: 40px;
+        top: 40px;
+        width: 220px;
+        height: 90px;
+      }
+    </style>
+  </head>
+  <body>
+    <button id="press">Fixture</button>
+    <script>
+      // Synthetic page only: no Riwaq data, no network.
+      window.clicks = 0;
+      window.loadedAt = Date.now();
+      document.getElementById("press").addEventListener("click", () => {
+        window.clicks++;
+      });
+    </script>
+  </body>
+</html>
