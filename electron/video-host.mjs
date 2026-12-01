@@ -108,6 +108,10 @@ export function processWindow(pid) {
     visible: !!isVisible(mpvWindow),
     minimized: !!isIconic(mpvWindow),
     focused: foreground() === mpvWindow,
+    // Electron's media source form of the handle (koffi 3 pointers are
+    // BigInt), for the HUD's BrowserWindow.moveAbove (core/window-life.mjs
+    // hudOrderPlan). MPV's window itself is never moved.
+    sourceId: `window:${BigInt(mpvWindow)}:0`,
   };
 }
 

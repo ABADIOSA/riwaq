@@ -152,6 +152,7 @@ import {
 import { DesktopUpdates } from "./updater.mjs";
 import { probeAddons, runDiagnostics } from "./diagnose.mjs";
 import { wirePageRecovery } from "./page-recovery.mjs";
+import { applyHudOrder } from "./hud-order.mjs";
 import { ErrorLog, formatReport } from "../core/diagnose.mjs";
 import { homedir, totalmem } from "node:os";
 import { MusicLibrary, AUDIO_TYPES } from "./music-library.mjs";
@@ -162,7 +163,7 @@ import {
   RESTORE_FRAME_MS,
   RestoreProbe,
   SettlePasses,
-  hudFocusPlan,
+  hudOrderPlan,
 } from "../core/window-life.mjs";
 
 protocol.registerSchemesAsPrivileged([
@@ -923,29 +924,35 @@ function closeHud() {
   player?.setOverlay(false);
 }
 /**
- * MPV's own true-HDR window, in DIPs for the HUD, or null. Found through
- * Win32 by MPV's process (electron/video-host.mjs processWindow).
+ * MPV's own true-HDR window as Win32 reports it (client area in physical
+ * pixels, focus, media source ID), or null. Found by MPV's process
+ * (electron/video-host.mjs processWindow).
  */
-function separateHudRect() {
+function separateNative() {
   if (process.platform !== "win32") return null;
   try {
-    return separateRect(processWindow(player?.child?.pid), (r) =>
-      screen.screenToDipRect(null, r),
-    );
+    return processWindow(player?.child?.pid);
+  } catch {
+    return null;
+  }
+}
+/** MPV's own true-HDR window, in DIPs for the HUD, or null. */
+function separateHudRect(native = separateNative()) {
+  try {
+    return separateRect(native, (r) => screen.screenToDipRect(null, r));
   } catch {
     return null;
   }
 }
 /**
- * Lays the HUD exactly over the video surface, or over MPV's own true-HDR
- * window (always on top, since that window is), or hides it.
+ * Places the HUD exactly over the video surface, or over MPV's own true-HDR
+ * window, or hides it. Every caller (player updates, the 400 ms follow-up of
+ * MPV's window, the re-checks after a restore, a wake or an unlock) follows
+ * one ordering rule, core/window-life.mjs hudOrderPlan: over MPV's window
+ * the HUD is topmost and raised only while Riwaq or its MPV is in front,
+ * and never raised, made topmost or newly shown over another program.
  */
-/**
- * Places the HUD over the picture, or hides it. `settle` marks the re-checks
- * after a restore, a wake or an unlock (reconcileWindow): they follow the
- * same rules but never raise a window over another program (hudFocusPlan).
- */
-function placeHud({ settle = false } = {}) {
+function placeHud() {
   const separate = !!player?.state.active && !!player.state.separate;
   if (
     !hud ||
@@ -964,14 +971,15 @@ function placeHud({ settle = false } = {}) {
   // report for it (HudHealth.alive). Covering needs that report.
   const healthy = overlayEnabled() && hudHealth.usable(player?.state);
   player?.setOverlay(overlayEnabled() && hudHealth.alive(player?.state));
+  const native = separate ? separateNative() : null;
   const rect = separate
-    ? separateHudRect()
+    ? separateHudRect(native)
     : hudRect({
         content: window.getContentBounds(),
         surface: videoHost?.last,
         zoom: appliedZoom || 1,
       });
-  const show =
+  const wanted =
     rect &&
     hudVisible({
       enabled: overlayEnabled(),
@@ -980,6 +988,20 @@ function placeHud({ settle = false } = {}) {
       minimized: window.isMinimized(),
     }) &&
     healthy;
+  // Who is in front decides where the HUD may stand (hudOrderPlan): over
+  // MPV's window it is withdrawn rather than shown or raised over another
+  // program.
+  const plan =
+    wanted &&
+    hudOrderPlan({
+      separate,
+      visible: hud.isVisible(),
+      topmost: hud.isAlwaysOnTop(),
+      hudFocused: hud.isFocused(),
+      mainFocused: window.isFocused(),
+      mpvFocused: separate && !!native?.focused,
+    });
+  const show = !!plan?.show;
   // MPV's own controller stands in while the HUD cannot cover its window.
   if (!show) {
     player?.setCovered(false);
@@ -994,28 +1016,21 @@ function placeHud({ settle = false } = {}) {
     return;
   }
   try {
-    if (hud.isAlwaysOnTop() !== separate)
-      hud.setAlwaysOnTop(separate, "screen-saver");
     // Placement runs on every player update; Windows is asked to move the
     // window only when its rectangle changed.
     if (!sameRect(hud.getBounds(), rect)) hud.setBounds(rect);
     hudKeeper.showing(true);
-    if (!hud.isVisible()) hud.showInactive();
+    // Topmost band, shown, and its place in the order, as planned: above
+    // the main window inside it; over MPV's window raised only while Riwaq
+    // or its MPV is in front (electron/hud-order.mjs).
+    applyHudOrder(hud, plan, {
+      owner: window.getMediaSourceId(),
+      mpv: native?.sourceId,
+    });
     // Windows may consume the activating mouse-down of an inactive window.
     // Transfer focus while OUR player owns it, before that first press;
-    // never take it from another application, on any placement. MPV's
-    // window is on top as well and can come forward when it changes: the
-    // separate layout raises the HUD over it, but a settle pass only while
-    // Riwaq or its MPV is in front (core/window-life.mjs hudFocusPlan).
-    const plan = hudFocusPlan({
-      settle,
-      separate,
-      hudFocused: hud.isFocused(),
-      mainFocused: window.isFocused(),
-      mpvFocused: separate && !!processWindow(player?.child?.pid)?.focused,
-    });
+    // never take it from another application, on any placement.
     if (plan.focus) hud.focus();
-    if (plan.raise) hud.moveTop();
     player?.setCovered(!!(separate && hud.isVisible()));
   } catch (error) {
     hudHealth.reset();
@@ -1030,10 +1045,10 @@ function placeHud({ settle = false } = {}) {
  * surface placed again if it was hidden while the window had no client
  * area, the window state for the title bar. Idempotent. It never shows,
  * restores, focuses or raises the main window, and never takes the focus
- * from another program; its HUD placement follows placeHud's settle rules
- * (core/window-life.mjs hudFocusPlan): the HUD may take the focus only from
- * Riwaq's own focused window, and is raised only in the separate layout
- * while Riwaq or its MPV is in front.
+ * from another program; its HUD placement follows the one rule every
+ * placement does (core/window-life.mjs hudOrderPlan): the HUD may take the
+ * focus only from Riwaq's own focused window, and is raised only in the
+ * separate layout while Riwaq or its MPV is in front.
  */
 function reconcileWindow(reason, index = 0, total = 1) {
   if (!window || window.isDestroyed() || window.isMinimized()) return;
@@ -1050,7 +1065,7 @@ function reconcileWindow(reason, index = 0, total = 1) {
     !videoHost.visible
   )
     videoHost.bounds(videoHost.last);
-  placeHud({ settle: true });
+  placeHud();
   cursorCheck();
   if (index === 0) emit("window", windowState());
   if (total > 1 && index === total - 1) hudKeeper.ownerRestored();
@@ -3570,7 +3585,9 @@ app
       setInterval(checkCursor, 150);
       // MPV's own true-HDR window moves and resizes by itself (its full
       // screen key, another monitor): the HUD follows it. Inside Riwaq's
-      // window every change of the surface already places it.
+      // window every change of the surface already places it. Following is
+      // not raising: over another program in front, this placement never
+      // lifts the HUD (core/window-life.mjs hudOrderPlan).
       setInterval(() => {
         if (player.state.active && player.state.separate) placeHud();
       }, 400);

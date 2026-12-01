@@ -655,11 +655,14 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   const main = read("../electron/main.mjs");
   assert.match(main, /processWindow\(player\?\.child\?\.pid\)/);
   assert.match(main, /screen\.screenToDipRect\(null, r\)/);
-  assert.match(main, /hud\.setAlwaysOnTop\(separate, "screen-saver"\)/);
-  // Raised over MPV's window by placement; a settle pass only while Riwaq
-  // or its MPV is in front (core/window-life.mjs hudFocusPlan, 0.58 round 2).
-  assert.match(main, /if \(plan\.raise\) hud\.moveTop\(\)/);
-  assert.match(main, /hudFocusPlan\(\{\n\s+settle,\n\s+separate,/);
+  // Topmost and raised over MPV's window only while Riwaq or its MPV is in
+  // front, by every placement (core/window-life.mjs hudOrderPlan, 0.58
+  // round 3); electron/hud-order.mjs carries the plan out.
+  const order = read("../electron/hud-order.mjs");
+  assert.match(order, /hud\.setAlwaysOnTop\(true, "screen-saver"\)/);
+  assert.match(order, /if \(plan\.stack === "top"\) \{\n\s+hud\.moveTop\(\);/);
+  assert.match(main, /hudOrderPlan\(\{\n\s+separate,/);
+  assert.match(main, /mpvFocused: separate && !!native\?\.focused/);
   assert.match(main, /hudHealth\.usable\(player\?\.state\)/);
   assert.match(
     main,

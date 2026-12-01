@@ -305,7 +305,7 @@ test("main wires the keeper, the passes and the page's crash and hang handling",
   );
   assert.match(
     place,
-    /hudKeeper\.showing\(true\);\n\s+if \(!hud\.isVisible\(\)\) hud\.showInactive\(\);/,
+    /hudKeeper\.showing\(true\);[\s\S]{0,300}applyHudOrder\(hud, plan, \{/,
   );
   assert.match(
     main,

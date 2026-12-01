@@ -222,30 +222,60 @@ export class RestoreProbe {
 }
 
 /**
- * What one placement of the HUD may do to focus and stacking (Codex's 0.58
- * review, P2). A placement runs on player updates and, with `settle`, on
+ * Where the HUD stands among the windows, and whether it takes the focus,
+ * for one placement (Codex's 0.58 reviews, P2). One rule for every
+ * placement: a player update, the 400 ms follow-up of MPV's own window, and
  * the re-checks after a restore, a wake or an unlock (SettlePasses).
- * - `focus`: the HUD takes the focus only from Riwaq's own main window, or
- *   from its MPV window in the separate layout, so the first press on the
- *   controls is not eaten by an activation (docs/PLAYER-INPUT-2026-10-15.md).
- *   Never from another program, settle or not.
- * - `raise`: the separate layout puts the HUD above MPV's always-on-top
- *   window. A settle pass does that only while Riwaq or its MPV is in
- *   front; it never reorders windows over another program.
- * Nothing here shows, restores or focuses the main window.
+ *
+ * Riwaq is in front (`front`) when the foreground window is its main
+ * window, the HUD or, in the separate layout, the viewing's own MPV window.
+ *
+ * - Inside Riwaq's window (embedded): never topmost and never raised. The
+ *   main window owns the HUD, so Windows keeps it above that window and
+ *   under whatever program is in front. Before it is shown, and when it
+ *   leaves the topmost band after a separate viewing, it is stacked
+ *   directly above the main window (`stack: "owner"`): a hidden window
+ *   keeps an old place in the order, and leaving the topmost band
+ *   (HWND_NOTOPMOST) puts a window over every normal window, the program in
+ *   front included.
+ * - Over MPV's own window (separate): that window is on top (`--ontop`), so
+ *   the HUD must be too. While Riwaq is in front it is made topmost and
+ *   raised over MPV (`stack: "top"`). While another program is, it is never
+ *   raised, never made topmost and never newly shown: Codex's second review
+ *   found the 400 ms follow-up raising it over a topmost program in front,
+ *   where Windows hit-tested the HUD at that program's button. A HUD that
+ *   already stands over MPV stays, stacked directly above MPV's window
+ *   (`stack: "mpv"`), so it never sits over a window above MPV; one not
+ *   shown, or not topmost, is withdrawn (`show: false`) until Riwaq is in
+ *   front again, and MPV's own controller stands in meanwhile.
+ * - `focus`: the HUD takes the focus only from Riwaq's main window or, in
+ *   the separate layout, its MPV window, so the first press on the controls
+ *   is not eaten by an activation (docs/PLAYER-INPUT-2026-10-15.md); never
+ *   from another program.
+ * Nothing here shows, restores, focuses or raises the main window.
  */
-export function hudFocusPlan({
-  settle = false,
+export function hudOrderPlan({
   separate = false,
+  visible = false,
+  topmost = false,
   hudFocused = false,
   mainFocused = false,
   mpvFocused = false,
 } = {}) {
-  const fromOurs = mainFocused || (separate && mpvFocused);
-  return {
-    focus: !hudFocused && fromOurs,
-    raise: separate && (!settle || fromOurs || hudFocused),
-  };
+  const ours = mainFocused || (separate && mpvFocused);
+  const focus = !hudFocused && ours;
+  if (!separate)
+    return {
+      show: true,
+      topmost: false,
+      stack: visible && !topmost ? null : "owner",
+      focus,
+    };
+  if (ours || hudFocused)
+    return { show: true, topmost: true, stack: "top", focus };
+  if (visible && topmost)
+    return { show: true, topmost: true, stack: "mpv", focus: false };
+  return { show: false, topmost: false, stack: null, focus: false };
 }
 
 /**
