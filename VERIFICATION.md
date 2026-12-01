@@ -1,5 +1,47 @@
 # Verification — Riwaq
 
+## 2026-12-01 — 0.58.0 Beta, remediation round 2 after Codex's review (Claude): Linux and Chromium green, Windows gates not run (unreleased, NO-GO until Codex's native review)
+
+- Branch `claude/inspiring-edison-cyfo7h`, from Codex's handoff head `ad22d5c323da9cfd148b1f5aa4c3e690dc092f2d` (tree `ea14954b7e701efbb64f32529a7d9a7b807ec8c3`, verified on GitHub before any change; Codex's `10baf20` and Claude's earlier `b458c9b` trees also matched). Candidate (last code change) `27fff072bb76b0e1a46aa9dd415db4cef4188de1` (tree `e2bd3e27ed85756afe76534b53737f8ddee9162c`); the commit above it adds this record and the Arabic reports only. Codex's work is unchanged: `git diff ad22d5c..HEAD` is empty for `src/`, the font and its OFL (SHA-256 `c3ee325a…f398` and `b6911372…0770`, as in Codex's evidence), `core/player-time.mjs`, both Vite configs, THIRD-PARTY.md, the privacy files, README.md, package.json and Codex's Windows scripts.
+- Environment: Linux container, **Node 24.22.3**, npm 11.19.1 (it holds install scripts for approval, so Electron's binary was not downloaded; no Linux suite needs it), Playwright with its Chromium. No Windows, GPU, Electron, MPV or DPAPI.
+- Baseline at `ad22d5c` here: `npm test` 1447 tests, 1446 pass, 1 skip, 0 fail.
+- **P1, page recovery during shutdown** (`01653b7`, `040f4fb`): `PageRecovery` (core/window-life.mjs) wired by `electron/page-recovery.mjs`. Every timer and question is bound to its window and contents and to a generation (`page`, `hang`); `shutdown()` runs in `before-quit` (after the playback request is cancelled) and on the window's `close`. Questions wait until Riwaq is shown, restored and focused. `tests/page-recovery.test.mjs` (17) drives the real wiring with a fake clock, windows and an AbortSignal-honouring dialog. The same three scenarios on `b458c9b`'s handlers (transcribed into a scratch harness) reproduced all three defects: a reload during shutdown, a question during shutdown, an older answer clearing a newer question.
+- **P1, MPV watchdog** (`60c0d0f`): Option B, diagnostic. `MpvHangProbe` reports once per episode after three samples in a row of the same viewing and MPV process, each within 5 s, broken by minimise, restore, sleep, wake, lock, unlock, a new viewing or process and quit; `VideoHost.childHung(pid)` judges only that process's windows. Nothing restarts or stops by itself; the recovery key restarts a reported hang. `core/restart-state.mjs`: every restart of a viewing keeps pause, speed, volume, mute, delays and tracks (pause set before `loadfile`). `tests/mpv-hang-restart.test.mjs` (11) runs the real `Player` over a fake MPV with process IDs. On the previous `Player`: a paused restart opened playing, speed was lost, and a hung window of another process gave restart, stop, stop.
+- **P2, focus and the probe** (`bb2f878`): `hudFocusPlan` for every HUD placement (focus only from Riwaq's own focused window or its MPV; a settle pass raises the separate-layout HUD only while Riwaq or its MPV is in front). `RestoreProbe` records `restore-frame`, `restore-no-frame`, `restore-stalled`, `restore-merged` or `restore-cancelled`; the diagnostic says frame callback, not first frame. `tests/restore-focus.test.mjs` (5). Privacy categories unchanged.
+- **P2, dependencies** (`ad2ede5`): `cross-spawn` 7.0.6 → 7.1.2 for GHSA-ghv9-86vm-4v8m (patched 7.1.0), resolved inside the declared ranges, one lockfile entry, no override. `ip` (GHSA-2p57-rm9w-gvfp, no patched release): only bittorrent-tracker's UDP tracker-server parser imports it, calling `toString`; `isPublic` is called nowhere and Riwaq runs the tracker client; not changed. `npm ci` reproducible; `npm audit --omit=dev` 4 high, all that one advisory (was 5 with 1 critical). Torrent, TorrServer and download suites: 107 pass, 1 Windows-only skip. `tests/dependency-advisories.test.mjs` (4).
+- **P2, RIWAQ_SMOKE** (`f6db9e8`): rebuilt on a local fixture (`tests/smoke-fixture.mjs`) with shared interface stages (`tests/smoke-ui.mjs`); live Cinemeta is opt-in (`RIWAQ_SMOKE_LIVE=1`) and reported apart. `node scripts/test-smoke-ui.mjs` **8/8** in Chromium with every non-local host refused. **The native run was not done.**
+- Release notes, What's new, CHANGELOG and docs/ISSUE-162-MINIMIZE-FREEZE.md now describe the round-2 behaviour (`27fff07`).
+- Results:
+
+  - `npm ci` passed, before and after the lockfile change.
+  - `npm test` on the candidate: **1484 tests, 1483 pass, 1 skip (Windows file-sharing flags), 0 fail**. The matrix's first run, before `040f4fb`, failed two older static checks (player-tuning's raise text, review083's `before-quit` order); both were addressed in `040f4fb`.
+  - `npm run check`, `npm run build`, `npm run build:web` passed.
+  - Chromium:
+
+    | Suite | Result |
+    | --- | --- |
+    | `test-ui-chapters` | 23/23 in the matrix and in three later runs; one run in five gave 22/23 on `ar: keys move in the list and never reach the player` (`scripts/test-ui-chapters.mjs:385–397`). Intermittent; the chapter code was not changed in this round |
+    | `test-hud-keys` | OK |
+    | `test-ui-feedback` | 26/26 |
+    | `test-ui-brand-glass` | 28/28 |
+    | `test-ui-browse` | 39/39 |
+    | `test-ui-beta` | 20/20 |
+    | `test-ui-nav-top` | 54/54 |
+    | `test-web` | passed |
+    | `test-ui-overhaul` | 17/17 |
+    | `test-ui-review155` | 20/20 |
+    | `test-ui-review155-round2` | 16/16 |
+    | `test-web-durability` | 35/35 |
+    | `test-downloads-quality` | 46/46 (needs `RIWAQ_PLAYWRIGHT` here: Playwright is not under `npm root -g`) |
+    | `test-smoke-ui` (new) | 8/8 |
+
+    The thirteen Chromium suites ran on `f6db9e8`'s build; the candidate's renderer differs only in What's new text (`core/whats-new.mjs`, `27fff07`). On the candidate's own build: `npm test`, `check`, `test-smoke-ui`, `test-hud-keys`, `test-ui-chapters`.
+  - `npm audit --omit=dev`: exit 1, 4 high, all the `ip` advisory.
+
+- **Not run (Windows needed):** `test-minimize-restore.mjs`, `test-player-hud.mjs`, the native `RIWAQ_SMOKE`, the shutdown-recovery and paused-restart scenarios, a controlled MPV hang, sleep, lock, an hour in the background, the separate HDR layout, `npm run package`, `test-packaged.mjs` and NSIS with cross-spawn 7.1.2. Exact commands and acceptance criteria: docs/Riwaq-v0.58.0-Codex-Second-Review-Handoff-AR.md.
+- **Cinamix (#161):** built in the previous Claude session's container at `/home/user/cinamix` (head `25fa9c75925c64e58ad7fed90be0f720cb68633e`, tree `056b99e9391006869caa7c52a5bf0d7c0d564848`) and never pushed; a git bundle, a source archive and its report were delivered to the owner as chat attachments (SHA-256 in the Arabic report). That container is gone; nothing was rebuilt or re-measured here.
+- Nothing merged, tagged, released or deployed; Cloudflare and D1 untouched; no issue closed.
+
 ## 2026-12-01 — Independent verification of 0.58.0 Beta
 
 **Release decision: NO-GO.** The local candidate at `10baf20cc0c2114fdef0d1c74ef539ec747588cb` (tree `8fc6aa6f3ebefd71b10158a09d8173e06d132b9d`) was reviewed on the existing PR #164 branch. GitHub still showed draft head `b458c9bcf77e406ce48de8aaef7f5911b74a8bf4`. Its successful Linux source workflow covers the draft head. See the [Arabic review](docs/Riwaq-v0.58.0-Codex-Independent-Review-AR.md) and the [open remediation work](docs/Riwaq-v0.58.0-Claude-Remediation-Handoff-AR.md).
