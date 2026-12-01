@@ -85,18 +85,25 @@ export async function nativeHudHover(app, hud, locator, ratio = 0.5) {
   cursor(target.x, target.y);
   await delay(350);
 }
-export async function nativeHudClick(app, hud, locator, ratio = 0.5) {
-  await app.evaluate(({ BrowserWindow }) => {
-    const w = BrowserWindow.getAllWindows().find(
-      (w) => !w.webContents.getURL().endsWith("#hud"),
-    );
-    if (!BrowserWindow.getAllWindows().some((w) => w.isFocused())) w.focus();
-    const h = BrowserWindow.getAllWindows().find((w) =>
-      w.webContents.getURL().endsWith("#hud"),
-    );
-    h.setAlwaysOnTop(true, "screen-saver");
-    h.moveTop();
-  });
+export async function nativeHudClick(
+  app,
+  hud,
+  locator,
+  ratio = 0.5,
+  { arrange = true } = {},
+) {
+  if (arrange)
+    await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find(
+        (w) => !w.webContents.getURL().endsWith("#hud"),
+      );
+      if (!BrowserWindow.getAllWindows().some((w) => w.isFocused())) w.focus();
+      const h = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().endsWith("#hud"),
+      );
+      h.setAlwaysOnTop(true, "screen-saver");
+      h.moveTop();
+    });
   const box = await locator.boundingBox();
   assert.ok(box, "the control has a visible rectangle");
   const target = await app.evaluate(
@@ -125,7 +132,10 @@ export async function nativeHudClick(app, hud, locator, ratio = 0.5) {
   await delay(150);
   // A host/browser can itself be topmost in a remote test desktop. Raise
   // only our test HUD again if a player update restored its normal level.
-  if (String(root(at({ x: target.x, y: target.y }), 2)) !== target.handle) {
+  if (
+    arrange &&
+    String(root(at({ x: target.x, y: target.y }), 2)) !== target.handle
+  ) {
     await app.evaluate(({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find((w) =>
         w.webContents.getURL().endsWith("#hud"),

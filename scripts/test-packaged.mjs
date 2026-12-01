@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 
 const sourceMode = process.argv.includes("--source");
 const offlineMode = process.argv.includes("--offline");
+const checkWordmark = process.argv.includes("--wordmark");
 const stallLayout = process.argv.includes("--stall-layout");
 const executable = resolve(
   sourceMode
@@ -167,6 +168,77 @@ try {
     false,
     "skip never consents to metrics",
   );
+  if (checkWordmark) {
+    await send("Network.enable");
+    await send("Network.setBlockedURLs", { urls: ["http://*", "https://*"] });
+    await send("DOM.enable");
+    await send("CSS.enable");
+    for (const [language, word] of [
+      ["ar", "رِواق"],
+      ["en", "Riwaq"],
+    ]) {
+      await evaluate(`(async () => {
+        const api = window.riwaq;
+        const state = await api.call('init');
+        await api.call('settings', {uiLanguage:${JSON.stringify(language)}, wheelOpen:true, sidebarCollapsed:false, appearance:{...state.settings.appearance,navStyle:'rail'}});
+        return true;
+      })()`);
+      await send("Page.reload");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      let loaded = false;
+      let expanded = false;
+      for (let n = 0; n < 80; n++) {
+        loaded = await evaluate(`(() => {
+          const head = document.querySelector('.riwaq-wordmark');
+          const drawer = document.querySelector('.riwaq-nav-dialog');
+          if (head?.dataset.brand === 'mark' && !drawer?.open) document.querySelector('.riwaq-drawer-trigger')?.click();
+          return (drawer?.open ? drawer : head)?.querySelector('.riwaq-brand-name')?.textContent?.trim() === ${JSON.stringify(word)};
+        })()`).catch(() => false);
+        if (loaded) break;
+        if (!expanded)
+          expanded = await evaluate(`(() => {
+            const button = document.querySelector('.riwaq-collapse');
+            if (document.documentElement.lang !== ${JSON.stringify(language)} || document.querySelector('.riwaq-wordmark')?.dataset.brand !== 'mark' || !button?.getClientRects().length) return false;
+            button.click();
+            return true;
+          })()`).catch(() => false);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.ok(
+        loaded,
+        `packaged ${language} wordmark is visible ${await evaluate(`JSON.stringify({ width:innerWidth, language:document.documentElement.lang, brand:document.querySelector('.riwaq-wordmark')?.dataset.brand, drawer:!!document.querySelector('.riwaq-nav-dialog[open]') })`)}`,
+      );
+      assert.equal(
+        await evaluate(
+          `(async () => (await document.fonts.load('700 25px "Riwaq Wordmark"', ${JSON.stringify(word)})).some((face) => face.status === 'loaded'))()`,
+        ),
+        true,
+      );
+      const { root } = await send("DOM.getDocument");
+      const { nodeId } = await send("DOM.querySelector", {
+        nodeId: root.nodeId,
+        selector: await evaluate(
+          `document.querySelector('.riwaq-nav-dialog[open]') ? '.riwaq-nav-dialog .riwaq-brand-name' : '.riwaq-wordmark .riwaq-brand-name'`,
+        ),
+      });
+      const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
+      assert.ok(
+        fonts.length &&
+          fonts.every(
+            (font) =>
+              font.isCustomFont && /RiwaqWordmark/.test(font.postScriptName),
+          ),
+        JSON.stringify(fonts),
+      );
+      console.log(
+        `Packaged ${language} wordmark uses the bundled font with HTTP(S) blocked`,
+      );
+    }
+    await evaluate(
+      `document.querySelector('.riwaq-nav-dialog[open]')?.close()`,
+    );
+    await send("Network.setBlockedURLs", { urls: [] });
+  }
   const screenshot = await send("Page.captureScreenshot", { format: "png" });
   writeFileSync(
     join(output, "packaged-home.png"),

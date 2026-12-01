@@ -77,7 +77,10 @@ execFileSync(
   ],
   { timeout: 20000, windowsHide: true, stdio: "pipe" },
 );
-const video = readFileSync(join(output, "fixture.mkv"));
+// An optional local 60 s Matroska fixture with chapter starts at 0, 20 and
+// 40 seconds extends this test to MPV's real chapter-list property.
+const chapterFixture = process.env.RIWAQ_TEST_CHAPTER_MEDIA;
+const video = readFileSync(chapterFixture || join(output, "fixture.mkv"));
 const subtitle = "1\n00:00:00,000 --> 00:01:00,000\nHUD subtitle fixture\n";
 let base;
 const server = createServer((req, res) => {
@@ -240,6 +243,72 @@ try {
     // Activate our isolated test app through Windows before testing its
     // controls. A remote host's foreground browser is outside this test.
     await nativeHudClick(app, hud, hud.locator(".hud-title"));
+    if (chapterFixture) {
+      const timeline = hud.locator(".hud-track");
+      await call("playerCommand", { action: "seek", value: 15 });
+      await waitFor(
+        async () => Math.abs((await snapshot()).player.position - 15) < 3,
+        "the chapter fixture seeks to 15 seconds",
+      );
+      const chapter = hud.locator(".chapter-now");
+      const menu = hud.locator(".chapter-menu");
+      await waitFor(
+        async () => (await snapshot()).player.chapters?.length === 3,
+        "MPV reports the embedded chapters",
+      );
+      assert.equal(await hud.locator(".hud-chapter-tick").count(), 2);
+      await nativeHudHover(app, hud, timeline, 0.45);
+      await waitFor(
+        async () =>
+          (
+            await hud
+              .locator(".seek-label-chapter")
+              .textContent({ timeout: 500 })
+          )?.trim() === "المشهد الثاني",
+        "native hover shows the chapter under the pointer",
+      );
+      await hud
+        .locator(".seek-label")
+        .screenshot({ path: join(output, "native-chapter-hover.png") });
+      const before = (await snapshot()).player;
+      await nativeHudClick(app, hud, chapter);
+      await menu.waitFor();
+      const rows = menu.getByRole("menuitemradio");
+      assert.equal(await rows.count(), 3);
+      assert.match(await rows.nth(1).textContent(), /0:20.*المشهد الثاني/s);
+      assert.equal(await rows.nth(0).getAttribute("aria-checked"), "true");
+      await hud
+        .locator(".hud-stage")
+        .screenshot({ path: join(output, "native-chapter-menu.png") });
+      await nativeHudClick(app, hud, rows.nth(2));
+      await waitFor(
+        async () => Math.abs((await snapshot()).player.position - 40) < 3,
+        "a native click seeks to chapter 3",
+      );
+      await nativeHudClick(app, hud, chapter);
+      await nativeHudKey(app, 38); // Arrow Up
+      await nativeHudKey(app, 13); // Enter
+      await waitFor(
+        async () => Math.abs((await snapshot()).player.position - 20) < 3,
+        "native keyboard selection seeks to chapter 2",
+      );
+      const after = (await snapshot()).player;
+      assert.equal(after.pause, before.pause);
+      assert.equal(after.volume, before.volume);
+      assert.equal(
+        await chapter.evaluate((button) => button === document.activeElement),
+        true,
+      );
+      checks.push(
+        "real embedded MPV chapters: hover, pointer seek, keyboard seek and focus",
+      );
+      await nativeHudClick(app, hud, hud.getByTitle("إيقاف المشاهدة"));
+      await waitFor(
+        async () => !(await snapshot()).player.active,
+        "chapter fixture stops",
+      );
+      break;
+    }
     await hud.evaluate(() => {
       window.nativeEvents = [];
       window.nativeKeys = [];

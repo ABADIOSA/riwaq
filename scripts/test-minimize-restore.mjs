@@ -113,7 +113,12 @@ const server = createServer((req, res) => {
         ? { "Content-Range": `bytes ${start}-${end}/${video.length}` }
         : {}),
     });
-    return res.end(video.subarray(start, end + 1));
+    const body = video.subarray(start, end + 1);
+    if (req.url !== "/slow.mkv" || req.method === "HEAD") return res.end(body);
+    res.write(body.subarray(0, 4096));
+    const release = setTimeout(() => res.end(body.subarray(4096)), HOLD + 4500);
+    res.once("close", () => clearTimeout(release));
+    return;
   }
   const data =
     req.url === "/manifest.json"
@@ -126,7 +131,19 @@ const server = createServer((req, res) => {
           catalogs: [],
           idPrefixes: ["lifefix:"],
         }
-      : { streams: [{ name: "Fixture 1080p", url: base + "/sdr.mkv" }] };
+      : {
+          streams: [
+            {
+              name: "Fixture 1080p",
+              url:
+                base +
+                (req.url.includes("lifefix:download") ||
+                req.url.includes("lifefix%3Adownload")
+                  ? "/slow.mkv"
+                  : "/sdr.mkv"),
+            },
+          ],
+        };
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify(data));
 });
@@ -257,19 +274,26 @@ try {
       `${label}: the page answers a real click after the restore`,
     );
   };
-  const play = async () => {
-    const streams = await call("streams", { type: "movie", id: "lifefix:a" });
+  const startViewing = async (id) => {
+    const streams = await call("streams", { type: "movie", id });
     const result = await call("play", {
       key: streams.streams[0].key,
-      meta: { id: "lifefix:a", type: "movie", name: "Life fixture" },
-      videoId: "lifefix:a",
+      meta: { id, type: "movie", name: "Life fixture" },
+      videoId: id,
     });
     assert.ok(!result?.cancelled);
+  };
+  const play = async () => {
+    await startViewing("lifefix:a");
     const hud = await hudPage();
     await waitFor(async () => {
       const d = await call("diagnostics");
       return d.controls.ready && d.controls.visible;
     }, "the HUD covers the viewing");
+    await waitFor(
+      async () => (await call("hudSnapshot")).player.duration > 0,
+      "MPV reports a loaded file",
+    );
     return hud;
   };
   const stop = async () => {
@@ -302,6 +326,10 @@ try {
       const hud = await play();
       if (!(await call("hudSnapshot")).player.pause)
         await call("playerCommand", { action: "pause" });
+      await waitFor(
+        async () => (await call("hudSnapshot")).player.pause,
+        "MPV was paused before minimising",
+      );
       await minimize();
       await delay(HOLD);
       const ms = await restore();
@@ -309,10 +337,37 @@ try {
         async () => (await call("diagnostics")).controls.visible,
         "paused: the HUD comes back over the viewing",
       );
+      assert.equal(
+        (await call("hudSnapshot")).player.pause,
+        true,
+        "MPV remains paused after restoring",
+      );
+      await hud.evaluate(() => {
+        window.restoreInput = [];
+        for (const type of ["pointerdown", "pointerup", "click"])
+          document.addEventListener(
+            type,
+            (event) =>
+              window.restoreInput.push({
+                type,
+                title: event.target.closest("button")?.title || "",
+              }),
+            true,
+          );
+      });
       await nativeHudClick(
         app,
         hud,
         hud.getByTitle("تشغيل أو إيقاف مؤقت (Space)"),
+        0.5,
+        { arrange: false },
+      );
+      const input = await hud.evaluate(() => window.restoreInput);
+      assert.ok(
+        input.some(
+          (event) => event.type === "click" && event.title.includes("Space"),
+        ),
+        `paused: Win32 input did not reach Play (${JSON.stringify(input)})`,
       );
       await waitFor(
         async () => !(await call("hudSnapshot")).player.pause,
@@ -320,7 +375,7 @@ try {
       );
       await stop();
       await answers("paused");
-      return { restoreMs: ms };
+      return { restoreMs: ms, input };
     },
     async playing() {
       await call("settings", { pauseOnMinimize: false });
@@ -348,6 +403,25 @@ try {
       const controls = (await call("diagnostics")).controls;
       assert.equal(controls.visible, false, "ended: no HUD after the restore");
       await answers("ended");
+      return { restoreMs: ms };
+    },
+    async switched() {
+      await play();
+      await minimize();
+      await startViewing("lifefix:b");
+      await delay(HOLD);
+      const ms = await restore();
+      await waitFor(async () => {
+        const player = (await call("hudSnapshot")).player;
+        return (
+          player.active &&
+          player.videoId === "lifefix:b" &&
+          player.duration > 0 &&
+          (await call("diagnostics")).controls.visible
+        );
+      }, "the replacement viewing alone owns the visible HUD");
+      await stop();
+      await answers("switched");
       return { restoreMs: ms };
     },
     async fullscreen() {
@@ -386,20 +460,37 @@ try {
       return { restoreMs: ms };
     },
     async download() {
-      const streams = await call("streams", { type: "movie", id: "lifefix:a" });
+      const id = "lifefix:download";
+      const streams = await call("streams", { type: "movie", id });
       const profileId = (await call("init")).profiles.active;
       await call("offlineStart", {
         key: streams.streams[0].key,
-        meta: { id: "lifefix:a", type: "movie", name: "Life fixture" },
-        videoId: "lifefix:a",
+        meta: { id, type: "movie", name: "Life fixture" },
+        videoId: id,
         profileId,
       });
+      const item = async () =>
+        (await call("offlineList", { profileId })).items.find(
+          (entry) => entry.videoId === id,
+        );
+      await waitFor(
+        async () => (await item())?.status === "downloading",
+        "the download is active before minimising",
+      );
       await minimize();
       await delay(HOLD);
       const ms = await restore();
+      assert.equal(
+        (await item())?.status,
+        "downloading",
+        "the transfer is still active after restoring",
+      );
       await answers("download");
-      const list = await call("offlineList", { profileId });
-      return { restoreMs: ms, downloads: list?.length ?? null };
+      await waitFor(
+        async () => (await item())?.status === "ready",
+        "the transfer finishes after restoring",
+      );
+      return { restoreMs: ms, download: "ready" };
     },
     async repeated() {
       const before = await metrics();
@@ -416,7 +507,7 @@ try {
       return {
         restoreMs: {
           median: times[10],
-          p95: times[18],
+          p95: times[Math.ceil(times.length * 0.95) - 1],
           max: times[19],
         },
         mainLagMs: await mainLag(),

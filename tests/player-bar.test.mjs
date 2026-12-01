@@ -100,6 +100,23 @@ test("chapters come from MPV's list, cleaned, and are never invented", () => {
   );
 });
 
+test("malformed chapter times do not invent a chapter before the first real start", () => {
+  const marks = chapterMarks(
+    [
+      { time: null, title: "Null" },
+      { time: " ", title: "Blank" },
+      { time: false, title: "Boolean" },
+      { time: [], title: "Array" },
+      { time: "30.5", title: "Opening" },
+    ],
+    60,
+  );
+  assert.equal(chapterAt(marks, 0), null);
+  assert.deepEqual(marks, [
+    { start: 30.5, title: "Opening", index: 0, end: 60 },
+  ]);
+});
+
 test("ends at: a 12-hour clock with AM/PM, from the time left at this speed", () => {
   const now = new Date(2026, 10, 5, 21, 0, 0).getTime();
   const film = { position: 0, duration: 5400, speed: 1 };

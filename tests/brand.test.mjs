@@ -157,6 +157,22 @@ test("the brand keeps an accessible name in both languages and its English", () 
     assert.doesNotMatch(translate(key, "en"), /[؀-ۿ]/, key);
 });
 
+test("the cinematic wordmark is a local WOFF2 used only for the brand name", () => {
+  const css = read("src/session.css");
+  const face = css.match(/@font-face\s*\{[^}]*Riwaq Wordmark[^}]*\}/)?.[0];
+  assert.ok(face, "the wordmark declares its own font face");
+  assert.match(face, /url\(["']?\.\/fonts\/riwaq-wordmark\.woff2/);
+  assert.doesNotMatch(face, /https?:|\blocal\(/i);
+  const style = css.match(/\.riwaq-brand-name\s*\{[^}]*Riwaq Wordmark[^}]*\}/);
+  assert.ok(style, "the name uses the wordmark face");
+  assert.doesNotMatch(
+    css.replace(face, "").replace(style[0], ""),
+    /Riwaq Wordmark/,
+  );
+  const file = new URL("../src/fonts/riwaq-wordmark.woff2", import.meta.url);
+  assert.equal(readFileSync(file).subarray(0, 4).toString("ascii"), "wOF2");
+});
+
 test("the compact Home mark stays visible on custom backgrounds", () => {
   for (const colors of [
     { bg: "#101010", accent: "#101010", text: "#F0F0F0" },
