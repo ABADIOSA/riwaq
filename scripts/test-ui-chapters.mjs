@@ -359,8 +359,37 @@ for (const lang of ["en", "ar"]) {
     `${lang}: keys move in the list and never reach the player`,
     async (keep) => {
       const o = keep(await openHud({ lang }));
-      await o.hud.locator(".chapter-now").click();
-      await o.hud.locator(".chapter-menu").waitFor();
+      // A key may arrive after React shows the menu but before its next
+      // animation frame. Hold that frame until we check the initial focus.
+      await o.hud.evaluate(() => {
+        const request = window.requestAnimationFrame.bind(window);
+        let held;
+        window.requestAnimationFrame = (callback) => {
+          if (!held && document.querySelector(".chapter-menu")) {
+            held = callback;
+            return -1;
+          }
+          return request(callback);
+        };
+        window.releaseChapterFrame = () => {
+          window.requestAnimationFrame = request;
+          if (held) request(held);
+          delete window.releaseChapterFrame;
+        };
+      });
+      try {
+        await o.hud.locator(".chapter-now").click();
+        await o.hud.locator(".chapter-menu").waitFor();
+        assert.equal(
+          await o.hud
+            .locator('.chapter-menu [aria-checked="true"]')
+            .evaluate((row) => row === document.activeElement),
+          true,
+          "the current chapter owns the keyboard when the menu first opens",
+        );
+      } finally {
+        await o.hud.evaluate(() => window.releaseChapterFrame());
+      }
       await o.clear();
       const active = () =>
         o.hud.evaluate(

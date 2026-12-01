@@ -71,6 +71,24 @@ test("samples of another viewing or a retired MPV never count", () => {
   assert.equal(probe.note({ owner, hung: true }), null);
 });
 
+test("an expired hang report cannot authorize recovery or suppress a new report", () => {
+  let now = 0;
+  const probe = new MpvHangProbe({ now: () => now });
+  probe.begin(owner);
+  const sample = (elapsed = 2000) => {
+    now += elapsed;
+    return probe.note({ owner, hung: true });
+  };
+  sample();
+  sample();
+  assert.equal(sample(), "hung");
+  now += HANG_MAX_GAP_MS + 1;
+  assert.equal(probe.confirmed(owner), false);
+  assert.equal(sample(0), null);
+  assert.equal(sample(), null);
+  assert.equal(sample(), "hung");
+});
+
 test("a minimise, a restore, a sleep or a lock between samples starts the chain over", () => {
   let now = 0;
   const probe = new MpvHangProbe({ now: () => now });
@@ -325,6 +343,21 @@ test("subtitles turned off stay off, and a track that cannot be told apart is le
   );
   // A playing viewing restarts playing, with nothing to change.
   assert.deepEqual(restartCommands({ pause: false, speed: 1 }), []);
+});
+
+test("if track numbers move, a different titled track does not inherit the selection", () => {
+  const ref = {
+    id: 1,
+    type: "audio",
+    lang: "eng",
+    codec: "aac",
+    title: "Main",
+  };
+  const tracks = [
+    { ...ref, title: "Commentary" },
+    { ...ref, id: 2 },
+  ];
+  assert.equal(findTrack(tracks, ref), 2);
 });
 
 test("every automatic and viewer-asked restart keeps a paused viewing paused", async () => {

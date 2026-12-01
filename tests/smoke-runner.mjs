@@ -203,12 +203,23 @@ export async function runSmoke({ window, client, player, app, root }) {
       videoId: started.id,
     });
     await until(() => player.state.position > 0, "playing before a switch");
+    // The queue test completed this title, so the new viewing starts near zero.
+    // Set a new resume position before the profile switch flushes this viewing.
+    await call("playerCommand", { action: "pause" });
+    await until(() => player.state.pause === true, "paused before a switch");
+    await call("playerCommand", { action: "seek", value: 14 });
+    await until(
+      () => player.state.position >= 13 && player.state.position <= 15,
+      "new resume position before a switch",
+    );
     await call("profileSwitch", { id: viewerId });
     assert.equal(player.state.active, false, "a switch stops the viewing");
     assert.deepEqual(client.state.progress, {});
     assert.equal(client.state.queue.length, 0);
     await call("profileSwitch", { id: "default" });
-    assert.ok(client.state.progress[progressKey].position > 0);
+    const savedPosition = client.state.progress[progressKey].position;
+    assert.ok(savedPosition >= 13 && savedPosition <= 15);
+    assert.equal(sealed().progress[progressKey].position, savedPosition);
     record(
       "Switching viewers stops playback before anything is saved into the next profile",
     );
@@ -265,7 +276,7 @@ export async function runSmoke({ window, client, player, app, root }) {
     await call("profileUnlock", { pin: "2468" });
     assert.equal((await call("liveChannels", {})).total, 1);
     await call("profileSwitch", { id: "default" });
-    assert.ok(client.state.progress[progressKey].position >= 11);
+    assert.equal(client.state.progress[progressKey].position, savedPosition);
     record(
       "Profiles isolate library and progress, hash the PIN and gate a locked room",
     );
@@ -312,7 +323,7 @@ export async function runSmoke({ window, client, player, app, root }) {
       ];
       client.updates = new DesktopUpdates(client, {
         current: app.getVersion(),
-        directory: join(output, "update-fixture"),
+        directory: join(app.getPath("userData"), "smoke-update-fixture"),
         publicKey: fixtureKeys.publicKey,
         installed: true,
         fetcher: async (url) =>
@@ -328,18 +339,35 @@ export async function runSmoke({ window, client, player, app, root }) {
         () => client.updates.runtime.status === "available",
         "signed update available",
       );
-      // "تنزيل التحديث · <size>"
-      await js(
-        `[...document.querySelectorAll(".updates-studio button")].find((b) => b.textContent.trim().startsWith("تنزيل التحديث")).click()`,
+      // Main can advertise the package before React has finished the check.
+      await wait(
+        () =>
+          js(`(() => {
+            const button = [...document.querySelectorAll(".updates-studio button")]
+              .find((item) => item.textContent.trim().startsWith("تنزيل التحديث"));
+            if (!button || button.disabled) return false;
+            button.click();
+            return true;
+          })()`),
+        "signed update download button enabled",
       );
+      await until(
+        () => ["ready", "error"].includes(client.updates.runtime.status),
+        "signed download finished",
+      );
+      assert.equal(
+        client.updates.runtime.status,
+        "ready",
+        client.updates.runtime.error || client.updates.runtime.detail,
+      );
+      assert.equal(client.updates.runtime.verified, true);
       await wait(
         () =>
           js(
             `document.querySelector('.updates-studio').textContent.includes('تحديثك جاهز')`,
           ),
-        "update ready",
+        "update ready appears in the UI",
       );
-      assert.equal(client.updates.runtime.verified, true);
       await shot("updates-ready");
       const size = window.getSize();
       window.setSize(980, 680);
@@ -472,7 +500,13 @@ export async function runSmoke({ window, client, player, app, root }) {
     writeFileSync(
       join(output, "results.json"),
       JSON.stringify(
-        { passed: false, results, live, error: error.stack },
+        {
+          passed: false,
+          results,
+          live,
+          error: error.stack,
+          fixtureRequests: [...new Set(fixture.requests)].slice(0, 80),
+        },
         null,
         2,
       ),

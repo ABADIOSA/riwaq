@@ -198,14 +198,13 @@ export class RestoreProbe {
     try {
       const answer = await out;
       const ms = this.now() - began;
-      if (answer === "stalled") {
-        this.log("restore-stalled", { ms });
-        this.stalled(ms);
-      } else if (answer === "page")
-        this.log("restore-cancelled", { reason: "page" });
+      if (answer === "page") this.log("restore-cancelled", { reason: "page" });
       else if (this.minimized())
         this.log("restore-cancelled", { reason: "minimized" });
-      else
+      else if (answer === "stalled") {
+        this.log("restore-stalled", { ms });
+        this.stalled(ms);
+      } else
         this.log(answer === "frame" ? "restore-frame" : "restore-no-frame", {
           ms,
         });
@@ -631,7 +630,7 @@ export class MpvHangProbe {
   constructor({
     confirm = HANG_CONFIRM,
     maxGap = HANG_MAX_GAP_MS,
-    now = () => Date.now(),
+    now = () => performance.now(),
   } = {}) {
     this.confirm = confirm;
     this.maxGap = maxGap;
@@ -653,7 +652,10 @@ export class MpvHangProbe {
   /** Whether a hang of this viewing's own MPV is reported and not over. */
   confirmed(owner) {
     return (
-      this.reported && !!owner && this.owner === `${owner.session}:${owner.pid}`
+      this.reported &&
+      !!owner &&
+      this.owner === `${owner.session}:${owner.pid}` &&
+      this.now() - this.last <= this.maxGap
     );
   }
   /**
@@ -669,7 +671,7 @@ export class MpvHangProbe {
       return null;
     }
     const now = this.now();
-    const gap = this.last === null ? 0 : now - this.last;
+    if (this.last !== null && now - this.last > this.maxGap) this.interrupt();
     this.last = now;
     if (!hung) {
       const was = this.reported;
@@ -677,7 +679,7 @@ export class MpvHangProbe {
       this.reported = false;
       return was ? "recovered" : null;
     }
-    this.seen = gap > this.maxGap ? 1 : this.seen + 1;
+    this.seen++;
     if (this.reported || this.seen < this.confirm) return null;
     this.reported = true;
     return "hung";

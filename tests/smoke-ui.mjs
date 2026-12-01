@@ -95,6 +95,22 @@ export async function interfaceStages(driver, { manifest, record }) {
   const { js, call, wait, exists, click, press, type, destination, poster } = h;
   const { openSettingsPage } = h;
   const [first, second] = SMOKE_TITLES;
+  const discoverFixture = async () => {
+    await destination("اكتشف");
+    const catalog = '[aria-label="كتالوج الإضافة"]';
+    const name = JSON.stringify(SMOKE_ADDON.name);
+    const option = `(select) => [...(select?.options ?? [])].find((option) => option.textContent.includes(${name}))`;
+    await wait(
+      () =>
+        js(`!!(${option})(document.querySelector(${JSON.stringify(catalog)}))`),
+      "fixture catalog in the Discover picker",
+    );
+    await js(`(() => {
+      const select = document.querySelector(${JSON.stringify(catalog)});
+      select.value = (${option})(select).value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+  };
 
   // 1. A fresh profile: the first-run guide, which Escape skips without
   //    consent, then the default interface.
@@ -140,7 +156,7 @@ export async function interfaceStages(driver, { manifest, record }) {
   record("Local addon installed from the Addons page");
 
   // 3. Its catalog on Discover, with pictures that loaded.
-  await destination("اكتشف");
+  await discoverFixture();
   await wait(
     () =>
       js(
@@ -190,7 +206,7 @@ export async function interfaceStages(driver, { manifest, record }) {
   );
 
   // 5. A title page from a card: My library, then Back to the same card.
-  await destination("اكتشف");
+  await discoverFixture();
   await wait(() => exists(poster(second[0])), "second fixture card");
   await js(
     `(() => { const card = document.querySelector(${JSON.stringify(poster(second[0]))}).closest(".poster-card"); card.focus(); card.click(); return true; })()`,

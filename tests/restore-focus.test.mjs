@@ -119,6 +119,22 @@ test("a restore during a probe is merged, and a gone page or a new minimise canc
   assert.equal(again.log.summary().frameMs.samples, 0);
 });
 
+test("a timeout after minimising again does not count as a renderer stall", async () => {
+  let minimized = false;
+  const p = probeWith({
+    answer: () => new Promise(() => {}),
+    minimized: () => minimized,
+  });
+  const run = p.probe.run();
+  await Promise.resolve();
+  minimized = true;
+  p.tick(RESTORE_STALL_MS);
+  await run;
+  assert.deepEqual(kinds(p.log), ["restore-cancelled"]);
+  assert.equal(p.log.list()[0].reason, "minimized");
+  assert.deepEqual(p.stalls, []);
+});
+
 test("the HUD takes the focus only from Riwaq's own windows, and a settle pass never raises over another program", () => {
   // Another program is in front: nothing, on any placement.
   for (const settle of [false, true])

@@ -84,7 +84,7 @@ export function restartCommands(point = {}) {
 
 /**
  * The same track in the new file's list: the same number with the same
- * language and codec (the same source numbers its tracks the same way),
+ * language, title and codec,
  * else the only one with that language, title and codec. Null when it
  * cannot be told apart: MPV's own choice stands rather than a guess.
  */
@@ -95,6 +95,7 @@ export function findTrack(tracks = [], ref) {
     (t) =>
       t.id === ref.id &&
       (t.lang || "") === ref.lang &&
+      (t.title || "") === ref.title &&
       (t.codec || "") === ref.codec,
   );
   if (exact) return exact.id;

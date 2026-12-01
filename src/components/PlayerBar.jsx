@@ -241,7 +241,7 @@ export function ChapterMenu({
   useEffect(() => {
     if (open && !has) set.current?.(false);
   }, [open, has]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const items = () => [
       ...(root.current?.querySelectorAll('[role="menuitemradio"]') || []),
@@ -289,23 +289,20 @@ export function ChapterMenu({
       list[next]?.scrollIntoView?.({ block: "nearest" });
     };
     const blur = () => close(false);
-    // Open on the playing chapter: in view, and focused for the keyboard.
-    const frame = requestAnimationFrame(() => {
-      const box = root.current?.querySelector(".chapter-menu-list");
-      const item =
-        root.current?.querySelector('[aria-checked="true"]') || items()[0];
-      if (box && item)
-        box.scrollTop = Math.max(
-          0,
-          item.offsetTop - box.clientHeight / 2 + item.offsetHeight / 2,
-        );
-      item?.focus({ preventScroll: true });
-    });
+    // Put focus in the menu before the first paint can expose it to input.
+    const box = root.current?.querySelector(".chapter-menu-list");
+    const item =
+      root.current?.querySelector('[aria-checked="true"]') || items()[0];
+    if (box && item)
+      box.scrollTop = Math.max(
+        0,
+        item.offsetTop - box.clientHeight / 2 + item.offsetHeight / 2,
+      );
+    item?.focus({ preventScroll: true });
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("keydown", key, true);
     window.addEventListener("blur", blur);
     return () => {
-      cancelAnimationFrame(frame);
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("blur", blur);
