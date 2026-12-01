@@ -41,9 +41,14 @@ export function chapterMarks(chapters, duration, { live = false } = {}) {
   if (live || !Number.isFinite(length) || length <= 0) return [];
   if (!Array.isArray(chapters)) return [];
   const clean = chapters
+    .filter(
+      (c) =>
+        typeof c?.time === "number" ||
+        (typeof c?.time === "string" && c.time.trim()),
+    )
     .map((c) => ({
-      start: Number(c?.time),
-      title: typeof c?.title === "string" ? c.title.trim().slice(0, 120) : "",
+      start: Number(c.time),
+      title: typeof c.title === "string" ? c.title.trim().slice(0, 120) : "",
     }))
     .filter((c) => Number.isFinite(c.start) && c.start >= 0 && c.start < length)
     .sort((a, b) => a.start - b.start);
