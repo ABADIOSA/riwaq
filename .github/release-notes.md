@@ -1,6 +1,8 @@
-## رِواق 0.58.0 · تجريبي / Beta — رِواق يبقى متجاوبًا، وفصول أوضح · Riwaq Stays Responsive, and Clearer Chapters
+## رِواق 0.58.0 · تجريبي / Beta — استعادة النافذة وفصول أوضح · Window Restore and Clearer Chapters
 
 ### الجديد
+
+- **خط اسم رِواق** (#159) يظهر الاسم بجوار الشعار بالعربية والإنجليزية بخط سينمائي مضمّن يعمل دون اتصال.
 
 - **بعد التصغير** (#162): أدوات المشغل نافذة شفافة يملكها رِواق، وويندوز يخفيها مع تصغير رِواق ويعيدها بنفسه عند استعادته. إذا انتهت المشاهدة ورِواق مصغّر كانت ترجع فوق الصفحة بلا مشاهدة فتأخذ كل نقرة. الآن تُغلق في هذه الحالة، ويُعاد فحص النوافذ بعد الاستعادة والاستيقاظ وفتح القفل، دون أخذ التركيز من أي برنامج آخر.
 - **تعافٍ ذاتي** (#162):
@@ -17,6 +19,8 @@
 
 ### English
 
+- **Riwaq wordmark** (#159) The name beside the mark has a cinematic Arabic and English typeface bundled for offline use.
+
 - **After a minimise** (#162): the player controls are a transparent window Riwaq owns. Windows hides it with a minimised Riwaq and shows it again by itself on restore. When a viewing ended while Riwaq was minimised, it came back over a page with no viewing and took every click. Now it is closed in that case, and the windows are checked again after a restore, a wake and an unlock, without taking focus from any other app.
 - **Recovery** (#162):
   - if MPV's window stops responding while it holds Riwaq's clicks, the viewing restarts from the same moment, and stops with the position kept if it happens again;
@@ -32,15 +36,15 @@
 
 ### حدود معروفة · Known limits
 
-- إصدار تجريبي. تجمّد التصغير لم يُعَد إنتاجه، وسببه وُجد بالتحليل؛ ولم يُشغَّل الإصلاح على ويندوز بعد. يبقى البلاغ مفتوحًا حتى يؤكده المُبلِّغ.
-- لم تُختبر الفصول في المشغّل الأصلي مع MPV على ويندوز: اختُبرت في Chromium.
-- لم يُقَس الزجاج على بطاقة رسومات ويندوز: القياسات من Chromium على لينكس.
+- إصدار تجريبي. أظهر اختبار ويندوز بقاء نافذة أدوات المشغل مرئية في 0.57.0 بعد انتهاء المشاهدة أثناء التصغير. مراجعة التجمّد المبلّغ عنه وآليات التعافي مستمرة في #162.
+- اختُبرت الفصول في Chromium ومع MPV على ويندوز بملف فصول تجريبي وتشغيل مضمّن.
+- قياس الزجاج المستقل يستخدم Chromium دون واجهة بتركيب برمجي. أداء بطاقة الرسومات في العرض الفعلي يحتاج قياسًا منفصلًا.
 - لا HDR أو Dolby Vision أو RTX حقيقي، ولا شاشات متعددة بدقات مختلفة، ولا قارئات شاشة، ولا حسابات خدمات حقيقية.
 - الملفات غير موقّعة بشهادة ناشر ويندوز، فقد يظهر تنبيه SmartScreen.
 
-- Beta. The minimise freeze was not reproduced; its cause was found by analysis, and the fix has not run on Windows yet. The issue stays open until the reporter confirms.
-- Chapters were tested in Chromium, not in the native player with MPV on Windows.
-- The glass was not measured on a Windows GPU: the measurements come from Chromium on Linux.
+- Beta. In a controlled Windows run, the inactive HUD remained visible in 0.57.0 after playback stopped while minimised. Review of the reported freeze and recovery continues in #162.
+- Chapters were tested in Chromium and with a chaptered media fixture running in embedded MPV on Windows.
+- The independent glass benchmark uses headless Chromium with software compositing. Real GPU presentation needs a separate measurement.
 - Real HDR, Dolby Vision and RTX output, mixed-DPI multi-monitor setups, screen readers and real provider accounts are not certified.
 - The files carry no Windows Authenticode publisher signature, so SmartScreen may warn.
 

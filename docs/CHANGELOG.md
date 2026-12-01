@@ -1,8 +1,10 @@
 # سجل رِواق — Riwaq changelog
 
-## رِواق 0.58.0 · تجريبي / Beta — رِواق يبقى متجاوبًا، وفصول أوضح · Riwaq Stays Responsive, and Clearer Chapters
+## رِواق 0.58.0 · تجريبي / Beta — استعادة النافذة وفصول أوضح · Window Restore and Clearer Chapters
 
 ### الجديد
+
+- **خط اسم رِواق** (#159) يظهر الاسم بجوار الشعار بالعربية والإنجليزية بخط سينمائي مضمّن يعمل دون اتصال.
 
 - **بعد التصغير** (#162): أدوات المشغل نافذة شفافة يملكها رِواق، وويندوز يخفيها مع تصغير رِواق ويعيدها بنفسه عند استعادته. إذا انتهت المشاهدة ورِواق مصغّر كانت ترجع فوق الصفحة بلا مشاهدة فتأخذ كل نقرة. الآن تُغلق في هذه الحالة، ويُعاد فحص النوافذ عدة مرات بعد الاستعادة والاستيقاظ وفتح القفل، ولا يأخذ أي فحص التركيز من برنامج آخر.
 - **تعافٍ ذاتي** (#162): إن توقفت نافذة MPV عن الاستجابة وهي تشارك رِواق طابور الإدخال تُعاد المشاهدة من نفس اللحظة، وإن تكرر ذلك تتوقف المشاهدة مع حفظ الموضع. إن تعطلت صفحة رِواق تُحمَّل من جديد (ثلاث مرات كحد أقصى في خمس دقائق)، وإن طال تعليقها يسألك رِواق: انتظر أو أعد تحميل الواجهة.
@@ -13,6 +15,8 @@
 
 ### What's new
 
+- **Riwaq wordmark** (#159) The name beside the mark has a cinematic Arabic and English typeface bundled for offline use.
+
 - **After a minimise** (#162): the player controls are a transparent window Riwaq owns; Windows hides it with a minimised Riwaq and shows it again by itself on restore. When a viewing ended while Riwaq was minimised it came back over a page with no viewing and took every click. Now it is closed in that case, and the windows are checked again several times after a restore, a wake and an unlock; no check takes focus from another app.
 - **Recovery** (#162): if MPV's window stops responding while it shares Riwaq's input queue, the viewing restarts from the same moment, and stops (position kept) if it happens again. If Riwaq's page crashes it reloads (at most three times in five minutes); if it hangs for long, Riwaq asks: wait, or reload the interface.
 - **"Responsiveness after minimising"** in the full diagnostic: minimises, restores, sleep and lock, the time to the first frame after a restore, and any interface, graphics or MPV failure. Event names and times only, on your computer.
@@ -22,7 +26,7 @@
 
 ### Verified and not verified
 
-See VERIFICATION.md (0.58.0). Not run here: Windows, MPV and the HUD natively, the packaged build, sleep and lock. The minimise freeze was not reproduced; its cause was found by analysis.
+See [VERIFICATION.md](../VERIFICATION.md) and the [independent review](Riwaq-v0.58.0-Codex-Independent-Review-AR.md). Windows reproduced an inactive HUD remaining visible in the controlled 0.57.0 case. The full reported freeze and the recovery paths remain under review.
 
 ## رِواق 0.57.0 · تجريبي / Beta — زجاج أوضح، وشعار رِواق، وترجمة واحدة · Clearer Glass, Riwaq's Own Mark, and One Subtitle at a Time
 

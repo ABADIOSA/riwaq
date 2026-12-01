@@ -61,7 +61,7 @@ Not changed: hardware acceleration, background throttling of the main window (th
 ### Manual steps (Windows, isolated data)
 
 1. Build. Set a new `RIWAQ_DATA_DIR` under `.cache` and start Riwaq.
-2. Play a local file with the HUD on. Minimise Riwaq. Let the file end (or stop it from the keyboard's media key). Restore from the taskbar. Before 0.58 the window ignored clicks over the old picture area; now every control answers.
+2. Play a local file with the HUD on. Minimise Riwaq. Let the file end (or stop it from the keyboard's media key). Restore from the taskbar. Check whether the inactive HUD is still visible and whether real clicks reach Riwaq over the old picture area.
 3. Play, pause, minimise, put Windows to sleep, wake it, unlock, restore Riwaq: the paused viewing and its controls answer.
 4. With nothing playing: minimise for an hour, restore, click around.
 5. Lock (Win+L) with Riwaq restored and with it minimised; unlock; click around.

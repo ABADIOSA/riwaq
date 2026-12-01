@@ -38,9 +38,10 @@
 
 ### الجديد في 0.58.0 · تجريبي
 
-- **رِواق يبقى متجاوبًا بعد التصغير:** أدوات المشغل الشفافة لم تعد ترجع فوق الصفحة بعد انتهاء مشاهدة وأنت خارج البرنامج فتحجز النقرات. وإن تعطّل المشغل أو الواجهة يتعافى رِواق بنفسه، ويسألك قبل إعادة تحميل واجهة معلّقة طويلًا (#162).
+- **استعادة النافذة بعد التصغير:** يتحقق رِواق من نافذة أدوات المشغل عند الاستعادة، ويعرض المساعدة إذا طال تعليق الواجهة. لا تزال مراجعة التعافي على ويندوز جارية (#162).
 - **فصول أوضح:** أُزيل شريط أسماء الفصول تحت شريط التقديم، ويظهر اسم الفصل يمين الوقت تحت المعاينة، واسم الفصل الحالي زر يفتح قائمة كل الفصول بوقت بدايتها (#163).
 - **زجاج أدق:** حافة علوية يلمسها الضوء وظل خفيف أسفلها، وحافة لامعة للقوائم والنوافذ، وحالات موحّدة لأزرار شريط المشغل (#158).
+- **خط اسم رِواق:** يظهر الاسم بجوار الشعار بخط سينمائي بالعربية والإنجليزية ويعمل دون اتصال (#159).
 
 الإصدارات السابقة في [سجل الإصدارات](docs/CHANGELOG.md).
 
@@ -116,9 +117,10 @@ Choose the newest published release from the [releases page](https://github.com/
 
 ### What's new in 0.58.0 · Beta
 
-- **Riwaq stays responsive after a minimise:** the transparent player controls no longer come back over the page, holding every click, when a viewing ended while you were away. If the player or the interface fails, Riwaq recovers by itself, and asks before reloading an interface that hangs for long (#162).
+- **Window restore after minimising:** Riwaq checks the player controls on restore and can offer help when the interface becomes unresponsive. Windows recovery is still under review (#162).
 - **Clearer chapters:** the strip of chapter names under the timeline is gone, the chapter's name shows right of the time under the preview, and the current chapter's name is a button that opens every chapter with its start time (#163).
 - **Finer glass:** a top edge that catches the light with a faint shade at its foot, a bright rim on menus and dialogs, and one set of states for the player bar's controls (#158).
+- **Riwaq wordmark:** the name beside the mark uses a cinematic typeface in Arabic and English, bundled for offline use (#159).
 
 Earlier releases are in the [changelog](docs/CHANGELOG.md).
 
