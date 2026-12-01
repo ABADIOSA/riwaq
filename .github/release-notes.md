@@ -6,9 +6,10 @@
 
 - **بعد التصغير** (#162): أدوات المشغل نافذة شفافة يملكها رِواق، وويندوز يخفيها مع تصغير رِواق ويعيدها بنفسه عند استعادته. إذا انتهت المشاهدة ورِواق مصغّر كانت ترجع فوق الصفحة بلا مشاهدة فتأخذ كل نقرة. الآن تُغلق في هذه الحالة، ويُعاد فحص النوافذ بعد الاستعادة والاستيقاظ وفتح القفل، دون أخذ التركيز من أي برنامج آخر.
 - **تعافٍ ذاتي** (#162):
-  - إن توقفت نافذة MPV عن الاستجابة وهي تحجز نقرات رِواق، تُعاد المشاهدة من نفس اللحظة، ثم تتوقف مع حفظ الموضع إن تكرر ذلك.
-  - إن تعطلت صفحة رِواق تُحمَّل من جديد.
-  - إن طال تعليقها يسألك رِواق: انتظر أو أعد تحميل الواجهة.
+  - إن تعطلت صفحة رِواق تُحمَّل من جديد، ثلاث مرات كحد أقصى في خمس دقائق، ثم يقترح إعادة تشغيل رِواق.
+  - إن طال تعليقها يسألك رِواق: انتظر أو أعد تحميل الواجهة. لا يظهر السؤال فوق برنامج آخر، ولا يحدث شيء من ذلك أثناء إغلاق رِواق.
+  - إن توقفت نافذة MPV عن الاستجابة يُسجَّل ذلك في التشخيص ويخبرك رِواق أن F8 يعيد تشغيل المشغل من نفس اللحظة. لا يُعاد التشغيل ولا يتوقف من تلقاء نفسه.
+  - كل إعادة تشغيل للمشغل تحفظ حاله: المشاهدة الموقوفة تبقى موقوفة، بنفس السرعة والصوت ومسارات الصوت والترجمة.
 - **الفصول** (#163): أُزيل شريط أسماء الفصول تحت شريط التقديم وبقيت فواصلها عليه. عند المرور على الشريط يظهر اسم الفصل يمين الوقت تحت المعاينة. واسم الفصل الحالي زر يفتح قائمة الفصول بوقت بدايتها، والحالي مميَّز، وتعمل بلوحة المفاتيح.
 - **الزجاج** (#158):
   - حافة علوية يلمسها الضوء وأسفل أغمق كسماكة الزجاج؛
@@ -23,9 +24,10 @@
 
 - **After a minimise** (#162): the player controls are a transparent window Riwaq owns. Windows hides it with a minimised Riwaq and shows it again by itself on restore. When a viewing ended while Riwaq was minimised, it came back over a page with no viewing and took every click. Now it is closed in that case, and the windows are checked again after a restore, a wake and an unlock, without taking focus from any other app.
 - **Recovery** (#162):
-  - if MPV's window stops responding while it holds Riwaq's clicks, the viewing restarts from the same moment, and stops with the position kept if it happens again;
-  - if Riwaq's page crashes it reloads;
-  - if it hangs for long, Riwaq asks: wait, or reload the interface.
+  - if Riwaq's page crashes it reloads, at most three times in five minutes, then suggests restarting Riwaq;
+  - if it hangs for long, Riwaq asks: wait, or reload the interface. The question never comes up over another app, and none of this happens while Riwaq is closing;
+  - if MPV's window stops responding, the diagnostic records it and Riwaq tells you F8 restarts the player from the same moment. Nothing restarts or stops by itself;
+  - every restart of the player keeps its state: a paused viewing stays paused, with the same speed, volume, audio and subtitle tracks.
 - **Chapters** (#163): the strip of chapter names under the timeline is gone; the dividers on the timeline stay. Hovering the timeline shows the chapter's name right of the time, under the preview. The current chapter's name is a button that opens every chapter with its start time, the current one marked, with full keyboard support.
 - **Glass** (#158):
   - a top edge that catches the light and a darker foot, like a slab's thickness;
