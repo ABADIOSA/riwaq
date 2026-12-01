@@ -159,8 +159,10 @@ import { resumeStart } from "../core/resume.mjs";
 import {
   HudKeeper,
   LifeLog,
-  RESTORE_STALL_MS,
+  RESTORE_FRAME_MS,
+  RestoreProbe,
   SettlePasses,
+  hudFocusPlan,
 } from "../core/window-life.mjs";
 
 protocol.registerSchemesAsPrivileged([
@@ -938,7 +940,12 @@ function separateHudRect() {
  * Lays the HUD exactly over the video surface, or over MPV's own true-HDR
  * window (always on top, since that window is), or hides it.
  */
-function placeHud() {
+/**
+ * Places the HUD over the picture, or hides it. `settle` marks the re-checks
+ * after a restore, a wake or an unlock (reconcileWindow): they follow the
+ * same rules but never raise a window over another program (hudFocusPlan).
+ */
+function placeHud({ settle = false } = {}) {
   const separate = !!player?.state.active && !!player.state.separate;
   if (
     !hud ||
@@ -996,15 +1003,19 @@ function placeHud() {
     if (!hud.isVisible()) hud.showInactive();
     // Windows may consume the activating mouse-down of an inactive window.
     // Transfer focus while OUR player owns it, before that first press;
-    // never take it back from another application on a periodic placement.
-    if (
-      !hud.isFocused() &&
-      (window.isFocused() ||
-        (separate && processWindow(player?.child?.pid)?.focused))
-    )
-      hud.focus();
-    // MPV's window is on top as well and can come forward when it changes.
-    if (separate) hud.moveTop();
+    // never take it from another application, on any placement. MPV's
+    // window is on top as well and can come forward when it changes: the
+    // separate layout raises the HUD over it, but a settle pass only while
+    // Riwaq or its MPV is in front (core/window-life.mjs hudFocusPlan).
+    const plan = hudFocusPlan({
+      settle,
+      separate,
+      hudFocused: hud.isFocused(),
+      mainFocused: window.isFocused(),
+      mpvFocused: separate && !!processWindow(player?.child?.pid)?.focused,
+    });
+    if (plan.focus) hud.focus();
+    if (plan.raise) hud.moveTop();
     player?.setCovered(!!(separate && hud.isVisible()));
   } catch (error) {
     hudHealth.reset();
@@ -1017,7 +1028,12 @@ function placeHud() {
  * One re-check of the windows after a restore, an unlock or a wake (issue
  * #162): the HUD where a viewing needs it and nowhere else, the video
  * surface placed again if it was hidden while the window had no client
- * area, the window state for the title bar. Idempotent; never focuses.
+ * area, the window state for the title bar. Idempotent. It never shows,
+ * restores, focuses or raises the main window, and never takes the focus
+ * from another program; its HUD placement follows placeHud's settle rules
+ * (core/window-life.mjs hudFocusPlan): the HUD may take the focus only from
+ * Riwaq's own focused window, and is raised only in the separate layout
+ * while Riwaq or its MPV is in front.
  */
 function reconcileWindow(reason, index = 0, total = 1) {
   if (!window || window.isDestroyed() || window.isMinimized()) return;
@@ -1034,48 +1050,29 @@ function reconcileWindow(reason, index = 0, total = 1) {
     !videoHost.visible
   )
     videoHost.bounds(videoHost.last);
-  placeHud();
+  placeHud({ settle: true });
   cursorCheck();
   if (index === 0) emit("window", windowState());
   if (total > 1 && index === total - 1) hudKeeper.ownerRestored();
 }
-let probing = false;
 /**
- * How long the restored page takes to draw a frame (local diagnostic only,
- * core/window-life.mjs LifeLog). A page that answers its timer but draws no
- * frame is still covered or hidden; one that answers nothing is stalled.
+ * After a restore: the time until the restored page runs a frame callback
+ * (core/window-life.mjs RestoreProbe), a local diagnostic. It is not when a
+ * new picture reached the screen, nor whether clicks reach the window.
  */
-async function probeRestore() {
-  const contents = window?.webContents;
-  if (probing || !contents || contents.isDestroyed()) return;
-  probing = true;
-  const began = performance.now();
-  let timer;
-  try {
-    const answer = await Promise.race([
-      contents
-        .executeJavaScript(
-          "new Promise((done) => { const t = setTimeout(() => done('timer'), 2500); requestAnimationFrame(() => { clearTimeout(t); done('frame'); }); })",
-        )
-        .catch(() => "error"),
-      new Promise((done) => {
-        timer = setTimeout(() => done("stalled"), RESTORE_STALL_MS);
-      }),
-    ]);
-    const ms = performance.now() - began;
-    if (answer === "stalled") {
-      lifeLog.add("restore-stalled", { ms });
-      logError("window", "الواجهة لم تستجب خلال خمس ثوانٍ بعد استعادة النافذة");
-    } else if (answer !== "error")
-      lifeLog.add("restore", {
-        ms,
-        ...(answer === "timer" ? { reason: "no-frame" } : {}),
-      });
-  } finally {
-    clearTimeout(timer);
-    probing = false;
-  }
-}
+const restoreProbe = new RestoreProbe({
+  ask: () => {
+    const contents = window?.webContents;
+    if (!contents || contents.isDestroyed()) return "page";
+    return contents.executeJavaScript(
+      `new Promise((done) => { const t = setTimeout(() => done("timer"), ${RESTORE_FRAME_MS}); requestAnimationFrame(() => { clearTimeout(t); done("frame"); }); })`,
+    );
+  },
+  minimized: () => !window || window.isDestroyed() || window.isMinimized(),
+  log: (kind, data) => lifeLog.add(kind, data),
+  stalled: () =>
+    logError("window", "الواجهة لم تستجب خلال خمس ثوانٍ بعد استعادة النافذة"),
+});
 let appliedZoom = 1;
 /** The viewer's interface scale, never shrinking the layout below 980×680. */
 function applyZoom() {
@@ -3352,9 +3349,10 @@ app
       // the windows are checked again over the next moment and once more
       // after (core/window-life.mjs RESTORE_PASSES). Nothing takes focus.
       window.on("restore", () => {
+        lifeLog.add("restore");
         player?.interruptHang();
         windowPasses.kick("restore");
-        probeRestore().catch(() => {});
+        restoreProbe.run().catch(() => {});
       });
       window.on("show", () => windowPasses.kick("show"));
       window.on("focus", () => {

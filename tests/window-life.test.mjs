@@ -236,7 +236,7 @@ test("restore passes run in order, a newer kick replaces the rest, and focus nev
 test("the lifecycle log is bounded and keeps no text beyond a reason word", () => {
   let now = Date.UTC(2026, 10, 30);
   const log = new LifeLog({ now: () => now });
-  assert.equal(log.add("restore", { ms: 41.6 }), true);
+  assert.equal(log.add("restore-frame", { ms: 41.6 }), true);
   assert.equal(log.add("nonsense"), false);
   log.add("renderer-gone", { reason: "crashed" });
   log.add("renderer-gone", { reason: "C:\\Users\\me\\secret token" });
@@ -246,14 +246,14 @@ test("the lifecycle log is bounded and keeps no text beyond a reason word", () =
   assert.equal(items[2].reason, undefined, "free text never enters");
   for (let i = 0; i < 100; i++) {
     now += 1000;
-    log.add("restore", { ms: i });
+    log.add("restore-frame", { ms: i });
   }
   assert.equal(log.list().length, LIFE_LIMIT);
   const summary = log.summary();
-  assert.equal(summary.counts.restore, 101);
-  assert.equal(summary.restoreMs.samples, 20);
-  assert.equal(summary.restoreMs.max, 99);
-  assert.equal(summary.restoreMs.last, 99);
+  assert.equal(summary.counts["restore-frame"], 101);
+  assert.equal(summary.frameMs.samples, 20);
+  assert.equal(summary.frameMs.max, 99);
+  assert.equal(summary.frameMs.last, 99);
   assert.equal(summary.recent.length, 12);
   assert.doesNotMatch(JSON.stringify(summary), /Users|token/);
 });
@@ -293,7 +293,7 @@ test("a hang is waited for, offered a reload once when it lasts, and forgotten w
 test("main wires the keeper, the passes and the page's crash and hang handling", () => {
   const main = read("electron/main.mjs");
   // The HUD records what main asked before Windows can show it again.
-  const place = main.slice(main.indexOf("function placeHud()"));
+  const place = main.slice(main.indexOf("function placeHud("));
   const hideBranch = place.slice(place.indexOf("if (!show) {"));
   assert.match(
     hideBranch.slice(0, 600),
@@ -323,7 +323,7 @@ test("main wires the keeper, the passes and the page's crash and hang handling",
   );
   assert.match(
     main,
-    /window\.on\("restore", \(\) => \{\n\s+player\?\.interruptHang\(\);\n\s+windowPasses\.kick\("restore"\);/,
+    /window\.on\("restore", \(\) => \{\n\s+lifeLog\.add\("restore"\);\n\s+player\?\.interruptHang\(\);\n\s+windowPasses\.kick\("restore"\);/,
   );
   for (const event of ["resume", "unlock-screen", "suspend", "lock-screen"])
     assert.match(main, new RegExp(`powerMonitor\\.on\\("${event}"`));
@@ -345,7 +345,7 @@ test("main wires the keeper, the passes and the page's crash and hang handling",
   // A re-check never takes focus from another application.
   const reconcile = main.slice(
     main.indexOf("function reconcileWindow("),
-    main.indexOf("let probing = false;"),
+    main.indexOf("const restoreProbe = new RestoreProbe("),
   );
   assert.doesNotMatch(reconcile, /\.focus\(\)|moveTop|setAlwaysOnTop\(true/);
   // The HUD stays focusable (docs/PLAYER-INPUT-2026-10-15.md).
@@ -385,7 +385,8 @@ test("the full diagnostic reports the window's life in counts and times only", a
   assert.equal((await check(null)).status, "skip");
   const log = new LifeLog();
   log.add("minimize");
-  log.add("restore", { ms: 80 });
+  log.add("restore");
+  log.add("restore-frame", { ms: 80 });
   let c = await check({ ...log.summary(), hung: false });
   assert.equal(c.status, "ok");
   assert.match(c.detail, /80 ms/);

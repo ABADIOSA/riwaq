@@ -363,7 +363,9 @@ export async function runDiagnostics(deps) {
     if (!life) return { status: "skip", detail: "غير متاح في هذه النسخة" };
     const counts = life.counts || {};
     const n = (k) => counts[k] || 0;
-    const ms = life.restoreMs || {};
+    // From a restore to the page's next frame callback: the page runs and
+    // scheduled a frame, not proof a picture reached the screen.
+    const ms = life.frameMs || {};
     const problems = [];
     if (n("restore-stalled"))
       problems.push(`${n("restore-stalled")} استعادة لم تستجب خلالها الواجهة`);
@@ -378,7 +380,17 @@ export async function runDiagnostics(deps) {
     const fixed = n("hud-returned") + n("hud-retired");
     const parts = [
       `${n("minimize")} تصغير و${n("restore")} استعادة`,
-      ...(ms.samples ? [`أطول رسم بعد الاستعادة ${ms.max} ms`] : []),
+      ...(ms.samples
+        ? [`أطول استجابة لدورة الرسم بعد الاستعادة ${ms.max} ms`]
+        : []),
+      ...(n("restore-no-frame")
+        ? [`${n("restore-no-frame")} استعادة أجابت فيها الصفحة بلا دورة رسم`]
+        : []),
+      ...(n("restore-merged") + n("restore-cancelled")
+        ? [
+            `${n("restore-merged") + n("restore-cancelled")} استعادة لم تُقَس وحدها`,
+          ]
+        : []),
       ...(fixed ? [`${fixed} مرة أُخفيت فيها أدوات المشغل بعد الاستعادة`] : []),
       ...problems,
     ];

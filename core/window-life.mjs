@@ -18,15 +18,22 @@
 
 /** Re-checks after a restore, in ms: Windows re-shows owned windows during it. */
 export const RESTORE_PASSES = Object.freeze([0, 150, 500, 1500]);
-/** A frame later than this after a restore is reported as a stall. */
+/** No answer from the restored page within this is reported as a stall. */
 export const RESTORE_STALL_MS = 5000;
+/** The page's own wait for a frame callback before it answers without one. */
+export const RESTORE_FRAME_MS = 2500;
 /** How many lifecycle events the diagnostic keeps. */
 export const LIFE_LIMIT = 40;
 
 const KINDS = new Set([
   "minimize",
+  // The restore itself; the probe that follows records one of the next five.
   "restore",
+  "restore-frame",
+  "restore-no-frame",
   "restore-stalled",
+  "restore-merged",
+  "restore-cancelled",
   "suspend",
   "resume",
   "lock",
@@ -64,7 +71,7 @@ export class LifeLog {
     this.items.push(entry);
     if (this.items.length > this.limit) this.items.shift();
     this.counts[kind] = (this.counts[kind] || 0) + 1;
-    if (kind === "restore" && entry.ms !== undefined) {
+    if (kind === "restore-frame" && entry.ms !== undefined) {
       this.restores.push(entry.ms);
       if (this.restores.length > 20) this.restores.shift();
     }
@@ -73,7 +80,14 @@ export class LifeLog {
   list() {
     return this.items.map((e) => ({ ...e }));
   }
-  /** What the diagnostic shows: counts and restore latencies. */
+  /**
+   * What the diagnostic shows: counts, and the time from each restore to
+   * the restored page's next frame callback (requestAnimationFrame). That
+   * callback means the page's main thread runs and a frame was scheduled; it
+   * is not the moment a new picture reached the screen, and it does not
+   * measure whether input reaches the window (core/window-life.mjs
+   * RestoreProbe; the native restore test measures clicks).
+   */
   summary() {
     const sorted = [...this.restores].sort((a, b) => a - b);
     const pick = (q) =>
@@ -82,7 +96,7 @@ export class LifeLog {
         : null;
     return {
       counts: { ...this.counts },
-      restoreMs: {
+      frameMs: {
         last: this.restores.length ? this.restores.at(-1) : null,
         median: pick(0.5),
         max: sorted.length ? sorted.at(-1) : null,
@@ -130,6 +144,104 @@ export class SettlePasses {
     for (const timer of this.pending) this.timers.clearTimeout(timer);
     this.pending = [];
   }
+}
+
+/**
+ * Measures, after a restore, how long the restored page takes to run a
+ * frame callback (Codex's 0.58 review, P2: a diagnostic, named for what it
+ * measures). `ask()` runs in the page: it answers "frame" from
+ * requestAnimationFrame, or "timer" after RESTORE_FRAME_MS without one (the
+ * page runs but schedules no frame: still covered, hidden or throttled).
+ * Each restore records exactly one outcome:
+ * - `restore-frame` (ms): a frame callback ran;
+ * - `restore-no-frame` (ms): the page answered without one;
+ * - `restore-stalled` (ms): no answer within RESTORE_STALL_MS;
+ * - `restore-merged`: a probe of an earlier restore was still out, and this
+ *   restore is counted in it, not measured on its own;
+ * - `restore-cancelled` (reason): the page went away or reloaded
+ *   (`page`), or the window was minimised again before the answer
+ *   (`minimized`); no time is recorded for it.
+ */
+export class RestoreProbe {
+  constructor({
+    ask,
+    minimized = () => false,
+    log = () => {},
+    stalled = () => {},
+    now = () => performance.now(),
+    stallMs = RESTORE_STALL_MS,
+    timers = { setTimeout, clearTimeout },
+  } = {}) {
+    Object.assign(this, { ask, minimized, log, stalled, now, stallMs, timers });
+    this.out = null;
+  }
+  async run() {
+    if (this.out) {
+      this.log("restore-merged");
+      return "merged";
+    }
+    const began = this.now();
+    let timer;
+    const out = Promise.race([
+      Promise.resolve()
+        .then(() => this.ask())
+        .then(
+          (answer) =>
+            answer === "frame" || answer === "timer" ? answer : "page",
+          () => "page",
+        ),
+      new Promise((done) => {
+        timer = this.timers.setTimeout(() => done("stalled"), this.stallMs);
+      }),
+    ]);
+    this.out = out;
+    try {
+      const answer = await out;
+      const ms = this.now() - began;
+      if (answer === "stalled") {
+        this.log("restore-stalled", { ms });
+        this.stalled(ms);
+      } else if (answer === "page")
+        this.log("restore-cancelled", { reason: "page" });
+      else if (this.minimized())
+        this.log("restore-cancelled", { reason: "minimized" });
+      else
+        this.log(answer === "frame" ? "restore-frame" : "restore-no-frame", {
+          ms,
+        });
+      return answer;
+    } finally {
+      this.timers.clearTimeout(timer);
+      this.out = null;
+    }
+  }
+}
+
+/**
+ * What one placement of the HUD may do to focus and stacking (Codex's 0.58
+ * review, P2). A placement runs on player updates and, with `settle`, on
+ * the re-checks after a restore, a wake or an unlock (SettlePasses).
+ * - `focus`: the HUD takes the focus only from Riwaq's own main window, or
+ *   from its MPV window in the separate layout, so the first press on the
+ *   controls is not eaten by an activation (docs/PLAYER-INPUT-2026-10-15.md).
+ *   Never from another program, settle or not.
+ * - `raise`: the separate layout puts the HUD above MPV's always-on-top
+ *   window. A settle pass does that only while Riwaq or its MPV is in
+ *   front; it never reorders windows over another program.
+ * Nothing here shows, restores or focuses the main window.
+ */
+export function hudFocusPlan({
+  settle = false,
+  separate = false,
+  hudFocused = false,
+  mainFocused = false,
+  mpvFocused = false,
+} = {}) {
+  const fromOurs = mainFocused || (separate && mpvFocused);
+  return {
+    focus: !hudFocused && fromOurs,
+    raise: separate && (!settle || fromOurs || hudFocused),
+  };
 }
 
 /**

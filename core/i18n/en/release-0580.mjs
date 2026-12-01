@@ -32,7 +32,11 @@ export default {
   "الاستجابة بعد التصغير": "Responsiveness after minimising",
   "واجهة رِواق لا تستجيب الآن": "Riwaq's interface is not responding now",
   "{n1} تصغير و{n2} استعادة": "{n1} minimised and {n2} restored",
-  "أطول رسم بعد الاستعادة {n} ms": "Slowest first frame after a restore {n} ms",
+  "أطول استجابة لدورة الرسم بعد الاستعادة {n} ms":
+    "Slowest frame callback after a restore {n} ms",
+  "{n} استعادة أجابت فيها الصفحة بلا دورة رسم":
+    "{n} restores where the page answered without a frame callback",
+  "{n} استعادة لم تُقَس وحدها": "{n} restores not measured on their own",
   "{n} مرة أُخفيت فيها أدوات المشغل بعد الاستعادة":
     "Player controls hidden after a restore {n} times",
   "{n} استعادة لم تستجب خلالها الواجهة":
