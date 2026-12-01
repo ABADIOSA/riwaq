@@ -1,5 +1,60 @@
 # Verification — Riwaq
 
+## 2026-12-01 — 0.58.0 Beta candidate (Claude; #162, #163, #158; #159 to Codex; #161 outside the repository): Linux and Chromium green, Windows gates not run (unreleased)
+
+- Branch `claude/inspiring-edison-cyfo7h` from main `ad9e9a866ff0aae4025ada36c88132af20656dd8` (v0.57.0, tree `0c3d5a7abc5c3093c994e2738d5b744d766b2c2c`).
+- Environment: Linux container, **Node 22.23.5** (the repository asks for 24; it is not available here), npm 10.9.9, Playwright with Chromium 158.0.8127.36. No Windows, no GPU, no Electron run.
+- Baseline before any change:
+  - `npm test` 1430 pass, 1 skip, 0 fail;
+  - `npm run check`, `npm run build` and `npm run build:web` passed.
+- Candidate:
+  - **`npm test` 1444 pass, 1 skip, 0 fail** (1445);
+  - `npm run check`, `npm run build` and `npm run build:web` passed;
+  - Chromium suites, all on the final build:
+
+    | Suite | Result |
+    | --- | --- |
+    | `test-ui-chapters` (new, #163 and #158 bar chips) | **23/23** |
+    | `test-hud-keys` | OK |
+    | `test-ui-feedback` | **26/26** |
+    | `test-ui-brand-glass` (one new check) | **27/27** |
+    | `test-ui-browse` | **39/39** |
+    | `test-ui-beta` | **20/20** |
+    | `test-ui-nav-top` | **54/54** |
+    | `test-web` | passed |
+    | `test-ui-overhaul` | **17/17** |
+    | `test-ui-review155` | **20/20** |
+    | `test-ui-review155-round2` | **16/16** |
+    | `test-web-durability` | **35/35** |
+    | `test-downloads-quality` | **46/46** |
+
+    No page errors.
+- **#162 (minimise freeze).** Not reproduced: no Windows. The cause was found by analysis (docs/ISSUE-162-MINIMIZE-FREEZE.md): the HUD is an owned window that Windows shows again on restore, and 0.57 hid it only when `isVisible()`.
+  - `tests/window-life.test.mjs` (11 tests) reproduces the failure on 0.57's placement rule over a model of owned windows, and shows 0.58 leaves nothing over the window. That holds with Windows re-showing owned windows before or after the `restore` event, and for an ended viewing or a HUD that lost its heartbeat.
+  - **Not run:**
+    - `scripts/test-minimize-restore.mjs`, the new Windows-native cases (browsing, a dialog, paused, playing, ended while minimised, full screen, maximised, after a profile switch, during a download, 20 cycles with timings and memory);
+    - `scripts/test-player-hud.mjs`;
+    - sleep, lock and an hour minimised.
+  - **Not measured:** restore latency, main event-loop lag and memory against 0.57.
+- **#163 (chapters).** Chromium against the built `#hud` page over a stub bridge: `test-ui-chapters` 23/23 in Arabic and English, and `test-ui-feedback`'s bar check moved to the list. Against 0.57.0's build the first check fails, showing the strip: `docs/release-0.58/before-chapters-strip-en.png`. **Not run:** real MPV chapters in the native HUD on Windows.
+- **#158 (glass).**
+  - `measure-ui-glass` 0.57.0 → 0.58, 5 runs alternating, 100 × 60 Home, headless Chromium with software compositing:
+
+    | Metric (median) | 0.57.0 | 0.58 |
+    | --- | --- | --- |
+    | Scroll mean | 16.69 ms | 16.69 ms |
+    | Scroll p95 | 16.7 ms | 16.8 ms |
+    | Dropped frames | 2 | 2 |
+    | Menu, first paint | 136 ms | 144 ms |
+    | Dialog, first paint | 205 ms | 179 ms |
+    | Heap | 23.24 MB | 23.25 MB |
+
+    All within each other's ranges (docs/GLASS-MATERIAL-0.58.md).
+  - Before and after screenshots: `docs/release-0.58/`.
+  - Not a Windows GPU.
+- **Not run:** `npm run package`, `test-packaged.mjs`, the native smoke (`RIWAQ_SMOKE`), the upgrade path from v0.57.0, `test-accounts-mixed` (no account change was made).
+- **#161:** Cinamix was built and measured in a separate repository, not in this branch. Its findings are summarised in docs/ISSUE-158-GLASS-FLUTTER.md's addendum.
+
 ## 2026-11-22 (final readiness) — 0.57.0 Beta after Codex's independent review: Linux regression green, two Windows gates still open (unreleased)
 
 - Same branch `claude/bold-babbage-usgy33`, fast-forward from Codex's reviewed head `c22e4a2` (GitHub's PR head matched; PR #160 draft, mergeable, eight commits, 46 files; its CI `check` passed). Codex's `25d5a28` (subtitle labels), `780f0c1` (brand contrast), `f7de1c9` (glass contrast, Solid in the HUD, dialog backdrop) and `c22e4a2` (README links) are kept unchanged. This record is the only change; no code changed. Version stays 0.57.0. Nothing merged, tagged, released or deployed; Cloudflare and D1 untouched.
