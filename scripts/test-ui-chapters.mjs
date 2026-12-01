@@ -646,6 +646,113 @@ await check("reduced motion, forced colours and contrast", async (keep) => {
   await f.context.close();
 });
 
+// #158 (0.58): every chip of the bar has the same states, lit edges and
+// system colours in forced-colours mode.
+await check(
+  "#158 bar chips: one set of states, lit edges, forced colours",
+  async (keep) => {
+    const o = keep(await openHud());
+    const cdp = await o.context.newCDPSession(o.hud);
+    await cdp.send("DOM.enable");
+    await cdp.send("CSS.enable");
+    const { root } = await cdp.send("DOM.getDocument", { depth: -1 });
+    const look = async (selector, states) => {
+      const { nodeId } = await cdp.send("DOM.querySelector", {
+        nodeId: root.nodeId,
+        selector,
+      });
+      assert.ok(nodeId, selector);
+      await cdp.send("CSS.forcePseudoState", {
+        nodeId,
+        forcedPseudoClasses: states,
+      });
+      const cs = await o.hud
+        .locator(selector)
+        .first()
+        .evaluate((el) => {
+          const c = getComputedStyle(el);
+          return {
+            shadow: c.boxShadow,
+            edge: c.borderColor,
+            top: c.borderTopColor,
+            foot: c.borderBottomColor,
+            fill: c.backgroundColor,
+            outline: `${c.outlineStyle} ${c.outlineColor}`,
+            transform: c.transform,
+          };
+        });
+      await cdp.send("CSS.forcePseudoState", {
+        nodeId,
+        forcedPseudoClasses: [],
+      });
+      return cs;
+    };
+    const chips = [
+      ".hud-actions .hud-main",
+      ".hud-actions .playback-choice > button",
+      ".hud-actions button.time-counter",
+      ".hud-actions .chapter-now",
+    ];
+    const pressed = new Set();
+    for (const chip of chips) {
+      const rest = await look(chip, []);
+      const hover = await look(chip, ["hover"]);
+      const press = await look(chip, ["hover", "active"]);
+      const focus = await look(chip, ["focus", "focus-visible"]);
+      const key = (l) => JSON.stringify(l);
+      assert.equal(
+        new Set([rest, hover, press, focus].map(key)).size,
+        4,
+        `${chip}: ${JSON.stringify({ rest, hover, press, focus }, null, 1)}`,
+      );
+      assert.notEqual(
+        rest.top,
+        rest.foot,
+        `${chip}: a lit top and a shaded foot`,
+      );
+      assert.notEqual(press.transform, "none", `${chip}: pressed sinks`);
+      pressed.add(press.shadow);
+    }
+    assert.equal(
+      pressed.size,
+      1,
+      `one pressed look: ${[...pressed].join(" / ")}`,
+    );
+    // An open list is chosen glass: lit by the accent.
+    const closed = await look(".hud-actions .chapter-now", []);
+    await o.hud.locator(".chapter-now").click();
+    await o.hud.locator(".chapter-menu").waitFor();
+    const open = await look(".hud-actions .chapter-now", []);
+    assert.notEqual(open.shadow, closed.shadow);
+    assert.notEqual(open.edge, closed.edge);
+    // The player's menus share one surface with a rim.
+    const surface = await o.hud.locator(".chapter-menu").evaluate((el) => {
+      const c = getComputedStyle(el);
+      return { image: c.backgroundImage, top: c.borderTopColor };
+    });
+    assert.match(surface.image, /linear-gradient/);
+    assert.equal(
+      surface.top,
+      "rgba(0, 0, 0, 0)",
+      "the rim is the border's background",
+    );
+    await o.hud.keyboard.press("Escape");
+    await cdp.detach();
+    const f = keep(await openHud({ emulate: { forcedColors: "active" } }));
+    const system = await f.hud.$$eval(
+      ".hud-actions .hud-group > button, .hud-actions .playback-choice > button, .hud-actions .time-counter, .hud-actions .chapter-now",
+      (list) => list.map((el) => getComputedStyle(el).boxShadow),
+    );
+    assert.ok(system.length >= 6);
+    assert.deepEqual(
+      [...new Set(system)],
+      ["none"],
+      "no glass light in forced colours",
+    );
+    await f.context.close();
+  },
+);
+
 await check("narrow window: the list stays inside it", async (keep) => {
   const o = keep(
     await openHud({ lang: "ar", viewport: { width: 640, height: 400 } }),

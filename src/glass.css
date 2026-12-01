@@ -55,6 +55,28 @@
      lip below) reads brighter than the sides, as light on a glass edge. */
   --glass-edge: color-mix(in srgb, var(--text) 12%, transparent);
   --glass-edge-strong: color-mix(in srgb, var(--text) 24%, transparent);
+  /* 0.58 (#158): an edge is not lit evenly. The top catches the light and
+     the foot sits in the glass's own shade, so a control reads as a slab
+     with a thickness rather than an outlined tint. Border colours only. */
+  --glass-edge-top: color-mix(in srgb, var(--text) 22%, transparent);
+  --glass-edge-top-strong: color-mix(in srgb, var(--text) 34%, transparent);
+  --glass-edge-foot: color-mix(in srgb, var(--text) 7%, transparent);
+  --glass-edges: var(--glass-edge-top) var(--glass-edge) var(--glass-edge-foot);
+  --glass-edges-strong: var(--glass-edge-top-strong) var(--glass-edge-strong)
+    var(--glass-edge);
+  /* Floating surfaces and dialogs (levels 2 and 3) carry a specular rim:
+     bright where the top edge meets the light, running a little way down
+     each side and fading by the middle, with a faint refracted line at the
+     foot. Drawn as the border's own background (no pseudo-element, no
+     filter), so it follows the radius. */
+  --glass-rim: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.34) 0,
+    rgb(255 255 255 / 0.16) 22px,
+    rgb(255 255 255 / 0.08) 48%,
+    rgb(255 255 255 / 0.08) calc(100% - 14px),
+    rgb(255 255 255 / 0.14) 100%
+  );
   /* The reflection (#158): a dome of light from above with a soft but
      visible lower edge, ending in the top third (above the text line),
      over a faint wash that fades by the middle. Centred, so it reads the
@@ -139,6 +161,19 @@
   --glass-fill-strong: color-mix(in srgb, #ffffff 92%, transparent);
   --glass-edge: color-mix(in srgb, var(--text) 16%, transparent);
   --glass-edge-strong: color-mix(in srgb, var(--text) 28%, transparent);
+  /* On a light page the lit top edge is the quiet one and the foot the
+     darker; a white edge would vanish into the page. */
+  --glass-edge-top: color-mix(in srgb, var(--text) 10%, transparent);
+  --glass-edge-top-strong: color-mix(in srgb, var(--text) 20%, transparent);
+  --glass-edge-foot: color-mix(in srgb, var(--text) 24%, transparent);
+  --glass-edges-strong: var(--glass-edge-top-strong) var(--glass-edge-strong)
+    color-mix(in srgb, var(--text) 34%, transparent);
+  --glass-rim: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--text) 9%, transparent) 0,
+    color-mix(in srgb, var(--text) 15%, transparent) 40px,
+    color-mix(in srgb, var(--text) 18%, transparent) 100%
+  );
   --glass-sheen: linear-gradient(
     180deg,
     rgb(255 255 255 / 0.75),
@@ -210,14 +245,14 @@
 /* Secondary: tinted glass with a luminous edge. */
 .app.glass-on .secondary {
   background: var(--glass-sheen), var(--glass-fill);
-  border-color: var(--glass-edge) !important;
+  border-color: var(--glass-edges) !important;
   box-shadow: var(--glass-shadow);
   color: var(--text);
 }
 .app.glass-on .secondary:hover:not(:disabled) {
   background:
     var(--glass-sheen), color-mix(in srgb, var(--text) 9%, var(--raised));
-  border-color: var(--glass-edge-strong) !important;
+  border-color: var(--glass-edges-strong) !important;
   transform: translateY(-1px);
   box-shadow: var(--glass-shadow-lift);
 }
@@ -236,11 +271,11 @@
 /* Choices: glass chips; the selected one carries the accent edge. */
 .app.glass-on .choice-row button {
   background: var(--glass-sheen), var(--glass-fill);
-  border-color: var(--glass-edge);
+  border-color: var(--glass-edges);
   box-shadow: var(--glass-shadow);
 }
 .app.glass-on .choice-row button:hover:not(:disabled) {
-  border-color: var(--glass-edge-strong);
+  border-color: var(--glass-edges-strong);
 }
 /* An unchosen chip lifts toward the light under the pointer, as the
    secondary buttons do; a chosen one keeps its own light. */
@@ -287,7 +322,7 @@
 /* Round tool buttons float a little when the pointer reaches them. */
 .app.glass-on .icon-button:hover:not(:disabled) {
   background: var(--glass-sheen), var(--glass-fill);
-  border-color: var(--glass-edge);
+  border-color: var(--glass-edges);
   box-shadow: var(--glass-shadow);
 }
 /* Pressed: a short sink, never a jump. The lip goes out and the shadow
@@ -323,15 +358,19 @@
 /* ---- Level 3: dialogs ---------------------------------------------------- */
 
 .app.glass-on .modal {
+  border-color: transparent;
   background:
-    var(--glass-grain), var(--glass-dialog-sheen), var(--glass-fill-strong);
+    var(--glass-grain) padding-box,
+    var(--glass-dialog-sheen) padding-box,
+    linear-gradient(var(--glass-fill-strong), var(--glass-fill-strong))
+      padding-box,
+    var(--glass-rim) border-box;
   backdrop-filter: var(--glass-dialog-blur);
-  border-color: var(--glass-edge);
   box-shadow: var(--glass-dialog-shadow);
 }
 .app.glass-on .modal-close {
   background: var(--glass-sheen), var(--glass-fill) !important;
-  border-color: var(--glass-edge) !important;
+  border-color: var(--glass-edges) !important;
   box-shadow: var(--glass-shadow);
 }
 
@@ -359,9 +398,13 @@
 .app.glass-on .poster-actions,
 .app.glass-on .prayer-pop,
 .app.glass-on .toast {
+  border-color: transparent;
   background:
-    var(--glass-grain), var(--glass-float-sheen), var(--glass-float-fill);
-  border-color: var(--glass-edge);
+    var(--glass-grain) padding-box,
+    var(--glass-float-sheen) padding-box,
+    linear-gradient(var(--glass-float-fill), var(--glass-float-fill))
+      padding-box,
+    var(--glass-rim) border-box;
   box-shadow: var(--glass-float-shadow);
   backdrop-filter: var(--glass-float-blur);
 }
@@ -444,6 +487,10 @@
   --glass-picture-hover: Canvas;
   --glass-edge: CanvasText;
   --glass-edge-strong: CanvasText;
+  --glass-edge-top: CanvasText;
+  --glass-edge-top-strong: CanvasText;
+  --glass-edge-foot: CanvasText;
+  --glass-rim: linear-gradient(CanvasText, CanvasText);
   --glass-sheen: linear-gradient(transparent, transparent);
   --primary-sheen: linear-gradient(transparent, transparent);
   --glass-floor: transparent;
@@ -458,6 +505,11 @@
   --glass-dialog-sheen: linear-gradient(transparent, transparent);
   --glass-dialog-shadow: none;
   --glass-dialog-blur: none;
+}
+/* The rim is a background; forced colours keep a plain system edge. */
+.forced-colors .app.glass-on :is(.modal, .poster-actions, .prayer-pop, .toast) {
+  background: Canvas;
+  border-color: CanvasText;
 }
 .forced-colors .app :is(.modal, .poster-actions, .prayer-popup) {
   --text: CanvasText;
@@ -488,10 +540,27 @@
    nearly opaque: the HUD's window has no picture under it to blur, so a
    translucent menu would only let the video show through its words. It
    takes the level's lit top and inner rim and its two-part shadow. */
-.glass-on .player-menu {
+.glass-on .player-menu,
+.glass-on .chapter-menu,
+.hud-stage.glass-on .playback-choice-menu,
+.app.glass-on:not(.scheme-light) .playback-choice-menu {
+  /* The player's menus over the video share one surface (0.58, #158): the
+     right-click menu, the chapter list and the speed list. Nearly opaque,
+     lit at the top, with the specular rim of the app's floating glass. */
+  border-color: transparent;
   background:
-    linear-gradient(180deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0) 72px),
-    #0f1318f2;
+    linear-gradient(180deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0) 72px)
+      padding-box,
+    linear-gradient(#0f1318f2, #0f1318f2) padding-box,
+    linear-gradient(
+        180deg,
+        rgb(255 255 255 / 0.3) 0,
+        rgb(255 255 255 / 0.14) 22px,
+        rgb(255 255 255 / 0.08) 48%,
+        rgb(255 255 255 / 0.08) calc(100% - 14px),
+        rgb(255 255 255 / 0.13) 100%
+      )
+      border-box;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.1),
     inset 0 0 0 1px rgb(255 255 255 / 0.03),
@@ -499,7 +568,10 @@
     0 18px 50px rgb(0 0 0 / 0.55);
 }
 @media (prefers-reduced-transparency: reduce) {
-  .glass-on .player-menu {
+  .glass-on .player-menu,
+  .hud-stage.glass-on .playback-choice-menu,
+  .app.glass-on:not(.scheme-light) .playback-choice-menu {
+    border-color: #ffffff26;
     background: #0f1318;
   }
 }
@@ -518,28 +590,18 @@
   outline: 2px solid Highlight;
   outline-offset: -2px;
 }
-/* The chapter list (issue #163) is the player menu's kin: a floating
-   surface over the video, nearly opaque for the same reason. */
-.glass-on .chapter-menu {
-  background:
-    linear-gradient(180deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0) 72px),
-    #0f1318f2;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.1),
-    inset 0 0 0 1px rgb(255 255 255 / 0.03),
-    0 2px 6px rgb(0 0 0 / 0.35),
-    0 18px 50px rgb(0 0 0 / 0.55);
-}
-@media (prefers-reduced-transparency: reduce) {
-  .glass-on .chapter-menu {
-    background: #0f1318;
-  }
-}
-.forced-colors .chapter-menu {
+.forced-colors .chapter-menu,
+.forced-colors .playback-choice-menu {
   background: Canvas;
   border-color: CanvasText;
   color: CanvasText;
   box-shadow: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-on .chapter-menu {
+    border-color: #ffffff26;
+    background: #0f1318;
+  }
 }
 
 /* Over a picture (the showcase, the theater) the glass stays dark in both

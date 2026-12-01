@@ -537,6 +537,50 @@ await check(
 );
 
 await check(
+  "#158 0.58: controls have a lit top edge; menus and dialogs a specular rim",
+  async () => {
+    for (const mode of ["dark", "light"]) {
+      await appearance({ mode, glass: "on" }, { uiLanguage: "en" });
+      const edge = await page
+        .locator("main .secondary")
+        .first()
+        .evaluate((el) => {
+          const c = getComputedStyle(el);
+          return {
+            top: c.borderTopColor,
+            side: c.borderLeftColor,
+            foot: c.borderBottomColor,
+          };
+        });
+      assert.notEqual(edge.top, edge.foot, `${mode}: ${JSON.stringify(edge)}`);
+      await openDialog();
+      const dialog = await style(".modal[open]", [
+        "backgroundImage",
+        "borderTopColor",
+        "backdropFilter",
+      ]);
+      assert.match(dialog.backgroundImage, /linear-gradient/, `${mode} rim`);
+      assert.equal(
+        dialog.borderTopColor,
+        "rgba(0, 0, 0, 0)",
+        `${mode}: rim drawn`,
+      );
+      assert.notEqual(dialog.backdropFilter, "none", `${mode}: still level 3`);
+      await page.keyboard.press("Escape");
+      await page.locator(".modal[open]").waitFor({ state: "detached" });
+    }
+    // Solid keeps a plain border.
+    await appearance({ mode: "dark", glass: "solid" });
+    await openDialog();
+    const solid = await style(".modal[open]", ["borderTopColor"]);
+    assert.notEqual(solid.borderTopColor, "rgba(0, 0, 0, 0)");
+    await page.keyboard.press("Escape");
+    await page.locator(".modal[open]").waitFor({ state: "detached" });
+    await appearance({ glass: "on" });
+  },
+);
+
+await check(
   "#158 Solid, reduced transparency and forced colours: no blur, no grain, no reflection",
   async () => {
     const flat = async (label) => {

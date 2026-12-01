@@ -3668,10 +3668,17 @@ em.tag-custom.has-text:not(.badge-outlined) {
   color: inherit;
   background: transparent;
 }
+/* The chosen speed and the focused one read as the chapter list's rows
+   (0.58, #158): the palette's accent, not a fixed gold. */
 .playback-choice-menu button[aria-checked="true"],
 .playback-choice-menu button:focus-visible {
-  background: #e7b66e30;
-  outline: 1px solid #e7b66e80;
+  background: color-mix(
+    in srgb,
+    var(--hud-accent, var(--accent)) 20%,
+    transparent
+  );
+  outline: 1px solid
+    color-mix(in srgb, var(--hud-accent, var(--accent)) 55%, transparent);
 }
 .episodes > .section-heading {
   flex-wrap: wrap;
