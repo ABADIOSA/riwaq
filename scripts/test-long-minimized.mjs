@@ -44,9 +44,11 @@ import {
   isWindow,
   mediaFixture,
   postSysCommand,
+  rootAt,
   SC_MINIMIZE,
   SC_RESTORE,
   topWindowsOf,
+  topmost,
 } from "./native-fixture.mjs";
 
 const arg = (name, fallback) => {
@@ -316,7 +318,20 @@ try {
   await until(() => isIconic(windows.main), "minimised", 10000);
   event("minimised");
   if (foreign) {
-    other = await foreignApp({ x: 200, y: 200, width: 600, height: 400 });
+    // Expose the disposable fixture for the native activation click. It
+    // returns to the normal band for the observation interval.
+    other = await foreignApp({
+      x: 200,
+      y: 200,
+      width: 320,
+      height: 200,
+      topmost: true,
+    });
+    other.setTopmost(true);
+    await until(
+      () => rootAt(other.strip) === other.hwnd,
+      "the independent activation strip is reachable",
+    );
     const click = await clickAt(other.strip, other.hwnd);
     if (!click.sent)
       throw new Error(
@@ -325,6 +340,11 @@ try {
     await until(
       () => foreground() === other.hwnd,
       "the independent program owns the foreground",
+    );
+    other.setTopmost(false);
+    await until(
+      () => !topmost(other.hwnd) && foreground() === other.hwnd,
+      "the ordinary independent program keeps the foreground",
     );
     event("independent program in front", {
       foreground: foreground() === other.hwnd,
