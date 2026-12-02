@@ -1,0 +1,398 @@
+// Issue #162's long minimised spell on Windows, observed without keeping
+// the page awake (Codex's second 0.58 review: the 17-minute and 4-minute
+// attempts lost their Playwright connection, and the independent Win32
+// observer found the window no longer minimised after two minutes; its
+// recorded exit code 0 came after the observer's own WM_CLOSE).
+//
+// What this harness separates, each in its own field of the result:
+// - the process: its own `exit` event and a liveness check at every
+//   observation, and `harnessClosed`, set before this script ever closes
+//   Riwaq, so a clean exit it caused is never read as Riwaq's;
+// - the window: exists, minimised, visible, and who has the foreground,
+//   read through Win32 only (no message is sent to Riwaq's windows);
+// - the DevTools connection: used only to set up and after the spell, one
+//   short connection per call; a failure is recorded with whether the
+//   process was alive at that moment;
+// - the clock: wall time against monotonic time, so a sleep of the
+//   machine shows as a gap;
+// - the outcome: a real restore (WM_SYSCOMMAND SC_RESTORE, the taskbar's
+//   path), then the first real click (SendInput after Windows hit-tests
+//   the intended window) and its effect, and Riwaq's own life log.
+// It never sleeps, locks or wakes the machine: on an isolated Windows
+// machine an operator may do that during the spell (see the handoff), and
+// the result shows the gap and Riwaq's suspend/resume/lock/unlock counts.
+//
+// Build first (npm run build).
+//   node scripts/test-long-minimized.mjs --mode browse --minutes 60
+//   node scripts/test-long-minimized.mjs --mode paused --minutes 60 --foreign
+//   node scripts/test-long-minimized.mjs --mode paused-separate --minutes 60
+// Results: .cache/long-minimized/<mode>-<time>.json, rewritten at every
+// observation, so an interrupted run keeps what it saw.
+import { spawn } from "node:child_process";
+import { createServer as netServer } from "node:net";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  addonServer,
+  clickAt,
+  clientOrigin,
+  delay,
+  foreground,
+  foreignApp,
+  isIconic,
+  isVisible,
+  isWindow,
+  mediaFixture,
+  postSysCommand,
+  SC_MINIMIZE,
+  SC_RESTORE,
+  topWindowsOf,
+} from "./native-fixture.mjs";
+
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : fallback;
+};
+const mode = arg("mode", "browse");
+if (!["browse", "paused", "paused-separate"].includes(mode))
+  throw new Error("--mode browse | paused | paused-separate");
+const holdMs = Number(arg("minutes", "60")) * 60000;
+const intervalMs = Number(arg("interval", "15")) * 1000;
+const foreign = process.argv.includes("--foreign");
+const output = resolve(".cache/long-minimized");
+mkdirSync(output, { recursive: true });
+const file = join(
+  output,
+  `${mode}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`,
+);
+const result = {
+  mode,
+  holdMs,
+  intervalMs,
+  foreign,
+  pass: false,
+  process: { pid: null, exit: null, harnessClosed: false },
+  cdp: [],
+  observations: [],
+  events: [],
+};
+const record = () => writeFileSync(file, JSON.stringify(result, null, 2));
+const event = (kind, data = {}) => {
+  result.events.push({
+    kind,
+    atMs: Math.round(performance.now() - t0),
+    ...data,
+  });
+  record();
+};
+const t0 = performance.now();
+
+// --- Riwaq, started directly so its exit is ours to see ------------------
+const port = await new Promise((done) => {
+  const s = netServer().listen(0, "127.0.0.1", () => {
+    const p = s.address().port;
+    s.close(() => done(p));
+  });
+});
+const env = {
+  ...process.env,
+  RIWAQ_DATA_DIR: join(output, `profile-${mode}-${Date.now()}`),
+};
+delete env.RIWAQ_SMOKE;
+delete env.ELECTRON_RUN_AS_NODE;
+const child = spawn(
+  resolve("node_modules/electron/dist/electron.exe"),
+  [
+    ".",
+    `--remote-debugging-port=${port}`,
+    "--remote-debugging-address=127.0.0.1",
+  ],
+  { cwd: process.cwd(), env, stdio: "ignore", windowsHide: false },
+);
+result.process.pid = child.pid;
+child.on("exit", (code, signal) => {
+  result.process.exit = {
+    code,
+    signal,
+    atMs: Math.round(performance.now() - t0),
+    afterHarnessClose: result.process.harnessClosed,
+  };
+  record();
+});
+const alive = () => {
+  if (result.process.exit) return false;
+  try {
+    process.kill(child.pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// --- DevTools: one short connection per call, never during the spell ----
+let id = 0;
+async function target(kind) {
+  const list = await fetch(`http://127.0.0.1:${port}/json/list`, {
+    signal: AbortSignal.timeout(2000),
+  }).then((r) => r.json());
+  return list.find(
+    (t) =>
+      t.type === "page" &&
+      t.url.includes("index.html") &&
+      t.url.endsWith("#hud") === (kind === "hud"),
+  );
+}
+async function evaluate(expression, kind = "main") {
+  const entry = { atMs: Math.round(performance.now() - t0), kind };
+  try {
+    const t = await target(kind);
+    if (!t) throw new Error("no page");
+    const value = await new Promise((done, fail) => {
+      const ws = new WebSocket(t.webSocketDebuggerUrl);
+      const mine = ++id;
+      const limit = setTimeout(() => {
+        ws.close();
+        fail(new Error("timed out"));
+      }, 10000);
+      ws.addEventListener("open", () =>
+        ws.send(
+          JSON.stringify({
+            id: mine,
+            method: "Runtime.evaluate",
+            params: { expression, returnByValue: true, awaitPromise: true },
+          }),
+        ),
+      );
+      ws.addEventListener("error", () => {
+        clearTimeout(limit);
+        fail(new Error("connection failed"));
+      });
+      ws.addEventListener("message", (m) => {
+        const data = JSON.parse(m.data);
+        if (data.id !== mine) return;
+        clearTimeout(limit);
+        ws.close();
+        if (data.error || data.result?.exceptionDetails)
+          fail(new Error("evaluation failed"));
+        else done(data.result.result.value);
+      });
+    });
+    entry.ok = true;
+    result.cdp.push(entry);
+    return value;
+  } catch (error) {
+    entry.ok = false;
+    entry.error = error.message;
+    entry.processAlive = alive();
+    result.cdp.push(entry);
+    record();
+    throw error;
+  }
+}
+const call = (method, args) =>
+  evaluate(
+    `window.riwaq.call(${JSON.stringify(method)}, ${JSON.stringify(args ?? null)})`,
+  );
+async function until(check, label, ms = 20000) {
+  const start = Date.now();
+  for (;;) {
+    if (!alive()) throw new Error(`Riwaq exited before: ${label}`);
+    const value = await Promise.resolve(check()).catch(() => null);
+    if (value) return value;
+    if (Date.now() - start > ms) throw new Error(label);
+    await delay(250);
+  }
+}
+
+/** The first real click after the restore, and whether it acted. */
+async function firstInput(windows) {
+  const paused = mode !== "browse";
+  const kind = paused ? "hud" : "main";
+  const hwnd = paused ? windows.owned[0] : windows.main;
+  const selector = paused
+    ? '[title="تشغيل أو إيقاف مؤقت (Space)"]'
+    : "nav.riwaq-destinations > button:nth-of-type(2)";
+  const box = await evaluate(
+    `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, dpr: devicePixelRatio }; })()`,
+    kind,
+  );
+  const origin = clientOrigin(hwnd);
+  const point = {
+    x: Math.round(origin.x + box.x * box.dpr),
+    y: Math.round(origin.y + box.y * box.dpr),
+  };
+  const began = performance.now();
+  const click = await clickAt(point, hwnd);
+  const acted = await until(
+    () =>
+      paused
+        ? evaluate(
+            `window.riwaq.call("hudSnapshot").then((s) => s.player.pause === false)`,
+            "hud",
+          )
+        : evaluate(
+            `!!document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-current")`,
+          ),
+    "the first click acted",
+    10000,
+  ).catch(() => false);
+  return {
+    target: paused ? "hud play" : "main Discover",
+    hit: click.hit === hwnd ? kind : click.hit,
+    sent: click.sent,
+    acted: !!acted,
+    ms: Math.round(performance.now() - began),
+  };
+}
+
+let fixture;
+let other;
+try {
+  // Setup.
+  await until(() => target("main"), "Riwaq's page", 30000);
+  await until(
+    () => evaluate("!!document.querySelector('.app')"),
+    "the interface",
+    30000,
+  );
+  await evaluate(
+    `(() => { const b = [...document.querySelectorAll('dialog.first-run[open] button')].find((e) => e.textContent.trim() === 'الدخول مباشرة، أكمل لاحقاً'); b?.click(); return true; })()`,
+  );
+  if (mode !== "browse") {
+    fixture = await addonServer(mediaFixture(join(output, "media")));
+    await call("settings", {
+      hdrMode: "window",
+      autoFullscreen: false,
+      playerOverlay: true,
+      seekThumbnails: "off",
+    });
+    await call("install", { url: fixture.base + "/manifest.json" });
+    const { streams } = await call("streams", { type: "movie", id: "r3fix:a" });
+    const source = streams.find((s) =>
+      s.name.includes(mode === "paused-separate" ? "HDR10" : "1080p"),
+    );
+    await call("play", {
+      key: source.key,
+      meta: { id: "r3fix:a", type: "movie", name: "Round 3 fixture" },
+      videoId: "r3fix:a",
+    });
+    await until(
+      async () => (await call("diagnostics")).controls.ready,
+      "the viewing and its controls",
+      40000,
+    );
+    if (
+      !(await evaluate(
+        `window.riwaq.call("hudSnapshot").then((s) => s.player.pause)`,
+        "hud",
+      ))
+    )
+      await call("playerCommand", { action: "pause" });
+  }
+  const windows = await until(() => {
+    const w = topWindowsOf(child.pid);
+    return w.main !== "0" && w;
+  }, "Riwaq's main window");
+  result.windows = windows;
+
+  // Minimise through the title bar's path, then (optionally) another
+  // program in front, activated by a real click.
+  postSysCommand(windows.main, SC_MINIMIZE);
+  await until(() => isIconic(windows.main), "minimised", 10000);
+  event("minimised");
+  if (foreign) {
+    other = await foreignApp({ x: 200, y: 200, width: 600, height: 400 });
+    await clickAt(other.strip, other.hwnd);
+    event("independent program in front", {
+      foreground: foreground() === other.hwnd,
+    });
+  }
+
+  // The spell: Win32 reads only. Nothing is asked of Riwaq's page.
+  const start = { mono: performance.now(), wall: Date.now() };
+  let last = { ...start };
+  let state = "minimised";
+  for (;;) {
+    const now = { mono: performance.now(), wall: Date.now() };
+    const exists = isWindow(windows.main);
+    const o = {
+      atMs: Math.round(now.mono - start.mono),
+      wallMs: now.wall - start.wall,
+      alive: alive(),
+      exists,
+      iconic: exists && isIconic(windows.main),
+      visible: exists && isVisible(windows.main),
+      foreground:
+        foreground() === windows.main || windows.owned.includes(foreground())
+          ? "riwaq"
+          : other && foreground() === other.hwnd
+            ? "independent"
+            : "other",
+    };
+    // A sleep stops the monotonic clock's progress against the wall's.
+    const gap = now.wall - last.wall - (now.mono - last.mono);
+    if (gap > 30000) {
+      o.clockGapMs = Math.round(gap);
+      event("clock gap (sleep?)", { ms: Math.round(gap) });
+    }
+    last = now;
+    result.observations.push(o);
+    const next = !o.alive
+      ? "exited"
+      : !o.exists
+        ? "window-gone"
+        : o.iconic
+          ? "minimised"
+          : "not-minimised";
+    if (next !== state) {
+      event(`unexpected: ${next}`, { foreground: o.foreground });
+      state = next;
+    }
+    record();
+    if (!o.alive || o.atMs >= holdMs) break;
+    await delay(Math.min(intervalMs, holdMs - o.atMs));
+  }
+  result.heldMs = Math.round(performance.now() - start.mono);
+  if (!alive()) throw new Error("Riwaq's process ended during the spell");
+
+  // The restore and the first real input.
+  const restoring = performance.now();
+  if (isIconic(windows.main)) postSysCommand(windows.main, SC_RESTORE);
+  await until(() => !isIconic(windows.main), "restored", 10000);
+  result.restoreMs = Math.round(performance.now() - restoring);
+  await delay(1800); // the settle passes
+  const after = topWindowsOf(child.pid);
+  result.firstInput = await firstInput(after);
+  // Riwaq's own account of the spell (counts and times only).
+  const life = await evaluate(
+    `window.riwaq.call("diagnoseRun", { rendererErrors: [] }).then((r) => (r.report.checks.find((c) => c.id === "window-life") || {}).data || null)`,
+  ).catch((e) => ({ error: e.message }));
+  result.lifeLog = life;
+  if (mode !== "browse")
+    result.viewing = await call("diagnostics")
+      .then((d) => ({ active: d.controls.active, visible: d.controls.visible }))
+      .catch((e) => ({ error: e.message }));
+  result.pass =
+    !result.events.some((e) => e.kind.startsWith("unexpected")) &&
+    result.firstInput.acted &&
+    (mode === "browse" || result.viewing?.active === true);
+} catch (error) {
+  result.error = error.message;
+} finally {
+  // Every close from here on is the harness's own.
+  result.process.harnessClosed = true;
+  record();
+  other?.close();
+  fixture?.server.close();
+  const main = topWindowsOf(child.pid).main;
+  if (main !== "0") postSysCommand(main, 0xf060); // SC_CLOSE
+  for (let i = 0; i < 60 && alive(); i++) await delay(250);
+  if (alive()) child.kill();
+  record();
+  console.log(
+    `${result.pass ? "PASS" : "FAIL"} ${mode}: held ${Math.round((result.heldMs || 0) / 1000)} s` +
+      (result.error ? ` (${result.error})` : ""),
+  );
+  console.log(file);
+  process.exitCode = result.pass ? 0 : 1;
+}
