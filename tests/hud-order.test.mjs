@@ -1,19 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hudOrderPlan } from "../core/window-life.mjs";
+import { RIWAQ_FRONT, hudPolicy } from "../core/window-life.mjs";
 import { applyHudOrder } from "../electron/hud-order.mjs";
 
-// Codex's second 0.58 review, P2: over MPV's own window, the HUD stood over
-// another program in front, and Windows hit-tested the HUD at that
-// program's button (native/focus-separate.json: initialHit "riwaq-hud",
-// both topmost, the program in front). These tests run main's placement
-// (core/window-life.mjs hudOrderPlan + electron/hud-order.mjs) against a
-// MODEL of Win32's window order: a topmost band above a normal band,
-// HWND_TOPMOST / HWND_NOTOPMOST / HWND_TOP, insert-after (moveAbove),
-// activation, owned windows kept above their owner, and hit-testing by
-// order. The model is not Windows; scripts/test-hud-order-native.mjs is the
-// native acceptance. A model check of the reviewed placement reproduces
-// Codex's observation first, so the model can tell the two apart.
+// Codex's 0.58 reviews, P2, and the final independent review (round 4):
+// over MPV's own window the HUD stood over another program in front, and
+// Windows hit-tested the HUD at that program's button
+// (native/separate-ordinary-and-dialog.json: hit "hud", foreground the
+// program, order hud 8 / program 12 / MPV 13); and after its page reloaded
+// the separate HUD never came back (player-hud-after-ready.log: ready,
+// not visible, not focused). These tests run main's placement
+// (core/window-life.mjs hudPolicy + electron/hud-order.mjs + placeHud's
+// withdrawal and handoff) against a MODEL of Win32's window order: a
+// topmost band above a normal band, HWND_TOPMOST / HWND_NOTOPMOST /
+// HWND_TOP, insert-after (moveAbove), activation, owned windows kept above
+// their owner, activation passing on when the active window is hidden, and
+// hit-testing by order (hidden windows never hit). The model is not
+// Windows; scripts/test-hud-order-native.mjs and scripts/test-player-hud.mjs
+// are the native acceptance. Each finding is reproduced against the earlier
+// rule first, so the model can tell the two apart.
 
 const SCREEN = { x: 0, y: 0, width: 1920, height: 1080 };
 const inside = (r, p) =>
@@ -82,9 +87,33 @@ class Desktop {
     for (const o of this.order.slice())
       if (o.owner === w && !o.topmost && o.visible) this.above(o, w);
   }
+  /**
+   * ShowWindow(SW_HIDE). Hiding the active window passes the activation on;
+   * which window Windows picks is not modelled exactly: here the first
+   * visible window in the order (`passTo` can name another), which may be
+   * another program's.
+   */
+  hide(w, passTo) {
+    w.visible = false;
+    if (this.fg !== w) return;
+    this.fg =
+      passTo !== undefined
+        ? passTo
+        : this.order.find((o) => o !== w && o.visible) || null;
+  }
   hit(point) {
     return this.order.find((w) => w.visible && inside(w.rect, point))?.name;
   }
+}
+
+/** core/window-life.mjs frontRole, over the model: who Win32 says is in front. */
+function roleOf(s, w) {
+  if (!w) return "none";
+  if (w === s.hud) return "hud";
+  if (w === s.main) return "main";
+  if (w === s.mpv) return "mpv";
+  if (w.riwaq) return "riwaq";
+  return "other";
 }
 
 /**
@@ -112,10 +141,12 @@ function desktop({ separate }) {
     },
     isVisible: () => hud.visible,
     showInactive: () => (hud.visible = true),
-    hide: () => (hud.visible = false),
+    hide: () => d.hide(hud, s.passTo),
     moveTop: () => d.top(hud),
     moveAbove: (id) => d.above(hud, id === "mpv" ? mpv : main),
-    isFocused: () => d.fg === hud,
+    // Electron's own record of activation, which can lag Win32's foreground
+    // (`staleFocus`); the round-4 policy never reads it.
+    isFocused: () => d.fg === hud || s.staleFocus === "hud",
     focus: () => d.activate(hud),
   };
   const s = {
@@ -127,26 +158,32 @@ function desktop({ separate }) {
     api,
     separate,
     wanted: true,
+    loaded: true,
+    usable: true,
+    staleFocus: null,
+    passTo: undefined,
     button: { x: 300, y: 250 }, // the program's button, over the picture
     control: { x: 1000, y: 1000 }, // a HUD control the program never covers
-    /** main's placeHud with this revision's rule. */
+    /** main's placeHud with this revision's decision (hudPolicy). */
     place() {
-      const plan =
-        s.wanted &&
-        hudOrderPlan({
-          separate,
-          visible: api.isVisible(),
-          topmost: api.isAlwaysOnTop(),
-          hudFocused: api.isFocused(),
-          mainFocused: d.fg === main,
-          mpvFocused: separate && d.fg === mpv,
-        });
-      if (!plan?.show) {
+      const plan = hudPolicy({
+        needed: s.wanted,
+        separate,
+        loaded: s.loaded,
+        usable: s.usable,
+        visible: api.isVisible(),
+        topmost: api.isAlwaysOnTop(),
+        front: roleOf(s, d.fg),
+        mainShown: main.visible,
+      });
+      if (!plan.show) {
+        // placeHud's one withdrawal path: hand off, hide, leave the band.
+        if (plan.handoff) d.activate(main);
         if (api.isVisible()) api.hide();
         if (api.isAlwaysOnTop()) api.setAlwaysOnTop(false);
         return plan;
       }
-      applyHudOrder(api, plan, { owner: "main", mpv: "mpv" });
+      applyHudOrder(api, plan, { owner: "main" });
       if (plan.focus) api.focus();
       return plan;
     },
@@ -155,6 +192,49 @@ function desktop({ separate }) {
   d.activate(separate ? mpv : main);
   s.place();
   return s;
+}
+
+/**
+ * The round-3 rule (917cb89 core/window-life.mjs hudOrderPlan, kept here
+ * only to compare): who is in front came from Electron's focus flags, and a
+ * HUD already over MPV stayed there, moved above MPV's window, while
+ * another program was in front.
+ */
+function round3Place(s) {
+  const { api, d, main, mpv, separate } = s;
+  // 917cb89 returned early while the HUD's page loaded: no change at all.
+  if (!s.loaded) return;
+  if (!(s.wanted && s.usable)) {
+    if (api.isVisible()) api.hide();
+    if (api.isAlwaysOnTop()) api.setAlwaysOnTop(false);
+    return;
+  }
+  const hudFocused = api.isFocused();
+  const ours = d.fg === main || (separate && d.fg === mpv);
+  const focus = !hudFocused && ours;
+  const visible = api.isVisible();
+  const topmost = api.isAlwaysOnTop();
+  let plan;
+  if (!separate)
+    plan = { topmost: false, stack: visible && !topmost ? null : "owner" };
+  else if (ours || hudFocused) plan = { topmost: true, stack: "top" };
+  else if (visible && topmost) plan = { topmost: true, stack: "mpv" };
+  else {
+    if (visible) api.hide();
+    if (topmost) api.setAlwaysOnTop(false);
+    return;
+  }
+  if (plan.stack === "owner") {
+    api.moveAbove("main");
+    if (api.isAlwaysOnTop()) api.setAlwaysOnTop(false);
+    if (!api.isVisible()) api.showInactive();
+  } else {
+    if (!api.isAlwaysOnTop()) api.setAlwaysOnTop(true);
+    if (!api.isVisible()) api.showInactive();
+    if (plan.stack === "top") api.moveTop();
+    else api.moveAbove("mpv");
+  }
+  if (focus) api.focus();
 }
 
 /** The reviewed placement (e69c6fa main.mjs placeHud + hudFocusPlan). */
@@ -178,7 +258,19 @@ const MODES = [
   ["separate", true],
 ];
 
-test("the model reproduces Codex's finding with the reviewed placement", () => {
+/** main's closeHud + ensureHud: the old window goes, a hidden one is made. */
+function recreate(s, { closing = false } = {}) {
+  const { d, hud, main } = s;
+  // closeHud: a HUD holding the foreground hands it to the main window.
+  if (d.fg === hud && !closing && main.visible) d.activate(main);
+  d.hide(hud, s.passTo);
+  d.remove(hud);
+  // ensureHud: a new window, created hidden at the top of the normal band.
+  Object.assign(hud, { visible: false, topmost: false, asked: false });
+  d.top(hud);
+}
+
+test("the model reproduces Codex's second-review finding with the reviewed placement", () => {
   const s = desktop({ separate: true });
   s.place = () => reviewedPlace(s);
   s.d.activate(s.app);
@@ -189,20 +281,96 @@ test("the model reproduces Codex's finding with the reviewed placement", () => {
   assert.equal(s.hud.topmost && s.app.topmost, true);
 });
 
+test("round 4, finding A: the round-3 rule raises the HUD over a topmost program when Electron's focus record lags; the policy withdraws it", () => {
+  // One mechanism that fits Codex's native record (hit "hud", foreground
+  // the program, HUD above it): round 3 read `hud.isFocused()`, Electron's
+  // own record, and raised the HUD (`stack: "top"`) whenever it said true.
+  // Whether that record lagged on Windows was not measured; the policy no
+  // longer depends on it either way.
+  const before = desktop({ separate: true });
+  before.d.activate(before.hud); // the viewer used the controls…
+  before.staleFocus = "hud"; // …and Electron still says so
+  before.d.activate(before.app); // a topmost program comes to the front
+  for (let i = 0; i < 5; i++) round3Place(before);
+  assert.equal(before.d.fg, before.app);
+  assert.equal(before.d.hit(before.button), "hud", "round 3: over the program");
+
+  for (const staleFocus of [null, "hud"]) {
+    const s = desktop({ separate: true });
+    s.d.activate(s.hud);
+    s.staleFocus = staleFocus;
+    s.d.activate(s.app);
+    for (let i = 0; i < 25; i++) {
+      const plan = s.place();
+      assert.equal(plan.show, false, `withdrawn, cycle ${i}`);
+      assert.equal(plan.reason, "other-front");
+      assert.equal(plan.handoff, false, "never takes the front back");
+    }
+    assert.equal(s.d.fg, s.app, "the program keeps the keyboard");
+    assert.equal(s.d.hit(s.button), "app", "and its click");
+    assert.equal(s.hud.visible, false);
+    assert.equal(s.hud.topmost, false, "not left in the topmost band");
+    assert.equal(s.d.hit(s.control), "mpv", "MPV's own controller instead");
+  }
+});
+
+test("round 4, finding B: after its page reloads the separate HUD comes back, focused, while Riwaq keeps the front", () => {
+  for (const separate of [true, false]) {
+    // Windows passes the activation of a hidden window on; here to another
+    // program's window that does not cover the picture (which window it
+    // was in Codex's run was not recorded).
+    const make = () => {
+      const s = desktop({ separate });
+      s.passTo = s.d.win("console", {
+        rect: { x: 1500, y: 0, width: 400, height: 200 },
+      });
+      s.d.activate(s.hud); // a click on the controls
+      s.d.activate(separate ? s.mpv : s.main);
+      s.place(); // the HUD takes the focus back, as after any click on MPV
+      assert.equal(s.d.fg, s.hud);
+      return s;
+    };
+    const reload = (s, place) => {
+      s.loaded = false; // did-start-loading
+      s.usable = false;
+      place();
+      s.loaded = true; // did-finish-load, no heartbeat yet
+      place();
+      s.usable = true; // the page's first report for this viewing
+      for (let i = 0; i < 3; i++) place();
+    };
+    const before = make();
+    reload(before, () => round3Place(before));
+    if (separate) {
+      assert.equal(before.d.fg.name, "console", "round 3: the front was lost");
+      assert.equal(before.hud.visible, false, "round 3: never came back");
+    }
+    const s = make();
+    reload(s, () => s.place());
+    assert.equal(s.d.fg, s.hud, `${separate}: Riwaq kept the front`);
+    assert.equal(s.hud.visible, true);
+    assert.equal(s.d.hit(s.control), "hud", "the first click reaches it");
+    if (separate) assert.equal(s.hud.topmost, true, "over MPV's window");
+  }
+});
+
 for (const [mode, separate] of MODES) {
   test(`${mode}: scenarios 1, 2, 4 and 5 — playing or paused, another program in front over the HUD, many placements`, () => {
-    for (const paused of [false, true]) {
-      const s = desktop({ separate });
-      assert.equal(s.d.hit(s.control), "hud");
-      s.d.activate(s.app);
-      for (let i = 0; i < 25; i++) {
-        s.place(); // player updates and the 400 ms follow-up
-        assert.equal(s.d.hit(s.button), "app", `${paused} cycle ${i}`);
-        assert.equal(s.d.fg, s.app, "no focus taken");
+    for (const paused of [false, true])
+      for (const staleFocus of [null, "hud"]) {
+        const s = desktop({ separate });
+        assert.equal(s.d.hit(s.control), "hud");
+        s.staleFocus = staleFocus;
+        s.d.activate(s.app);
+        for (let i = 0; i < 25; i++) {
+          s.place(); // player updates, the 400 ms follow-up, a blur
+          assert.equal(s.d.hit(s.button), "app", `${paused} cycle ${i}`);
+          assert.equal(s.d.fg, s.app, "no focus taken");
+        }
+        // Where the program does not cover the picture: the HUD inside
+        // Riwaq's window; over MPV's window, MPV's own controller.
+        assert.equal(s.d.hit(s.control), separate ? "mpv" : "hud");
       }
-      // Where the program does not cover the picture, the controls stay.
-      assert.equal(s.d.hit(s.control), "hud");
-    }
   });
 
   test(`${mode}: scenario 3 — restored while another program stays in front`, () => {
@@ -221,24 +389,28 @@ for (const [mode, separate] of MODES) {
     }
   });
 
-  test(`${mode}: scenarios 6 and 7 — hidden and shown again, or recreated, while another program is in front`, () => {
-    for (const recreate of [false, true]) {
+  test(`${mode}: scenarios 6 and 7 — hidden and shown again, reloaded, or recreated, while another program is in front`, () => {
+    for (const how of ["hide", "reload", "recreate"]) {
       const s = desktop({ separate });
       s.d.activate(s.app);
-      s.wanted = false;
-      s.place();
-      if (recreate) {
-        // A new HUD window: created hidden, at the top of the normal band.
-        s.d.remove(s.hud);
-        Object.assign(s.hud, { visible: false, topmost: false, asked: false });
-        s.d.top(s.hud);
+      if (how === "hide") {
+        s.wanted = false;
+        s.place();
+        s.wanted = true;
+      } else {
+        if (how === "recreate") recreate(s);
+        s.loaded = false;
+        s.usable = false;
+        s.place();
+        s.loaded = true;
+        s.place();
+        s.usable = true;
       }
-      s.wanted = true;
       for (let i = 0; i < 10; i++) s.place();
-      assert.equal(s.d.hit(s.button), "app", `recreate ${recreate}`);
-      assert.equal(s.d.fg, s.app);
+      assert.equal(s.d.hit(s.button), "app", how);
+      assert.equal(s.d.fg, s.app, `${how}: no focus taken`);
       if (separate) {
-        assert.equal(s.hud.visible, false, "withdrawn: MPV's controller");
+        assert.equal(s.hud.visible, false, `${how}: withdrawn`);
         assert.equal(s.hud.topmost, false, "never topmost over the program");
       } else assert.equal(s.d.hit(s.control), "hud");
     }
@@ -260,38 +432,93 @@ for (const [mode, separate] of MODES) {
       assert.equal(s.d.hit(s.button), "hud", back);
       if (separate) assert.equal(s.hud.topmost, true);
     }
-    // Clicking straight on the HUD that stayed over MPV (separate): it is
-    // activated by that click, then raised.
+    // Over MPV's window with another program in front, a click on the
+    // picture reaches MPV itself (the HUD is withdrawn): MPV comes to the
+    // front, and the next placement brings the HUD back with the focus.
     if (separate) {
       const s = desktop({ separate });
       s.d.activate(s.app);
       s.place();
-      assert.equal(s.d.hit(s.control), "hud");
-      s.d.activate(s.hud);
-      s.place();
+      assert.equal(s.d.hit(s.control), "mpv");
+      s.d.activate(s.mpv);
+      s.place(); // the 400 ms follow-up
+      assert.equal(s.d.fg, s.hud);
       assert.equal(s.d.hit(s.button), "hud");
     }
   });
 
-  test(`${mode}: scenario 11 — rapid switching between Riwaq and another program`, () => {
+  test(`${mode}: scenario 11 — rapid switching between Riwaq, another program and no foreground`, () => {
     const s = desktop({ separate });
     let seed = 7;
     const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 600; i++) {
       const ours = [separate ? s.mpv : s.main, s.main];
       if (s.hud.visible) ours.push(s.hud);
-      const r = next() % 10;
+      const r = next() % 12;
       if (r < 4) s.d.activate(s.app);
       else if (r < 7) s.d.activate(ours[next() % ours.length]);
       else if (r < 8)
         s.wanted = false; // hidden (a dialog, the mini player)
-      else s.wanted = true;
+      else if (r < 9)
+        s.d.fg = null; // a switch in progress, the lock screen
+      else if (r < 10) {
+        s.loaded = false; // a reload…
+        s.usable = false;
+      } else {
+        s.wanted = true;
+        s.loaded = true;
+        s.usable = true;
+      }
       s.place();
-      if (s.d.fg === s.app) assert.equal(s.d.hit(s.button), "app", `step ${i}`);
-      else if (s.wanted) {
+      if (s.d.fg === s.app) {
+        assert.equal(s.d.hit(s.button), "app", `step ${i}`);
+        if (separate) assert.equal(s.hud.visible, false, `step ${i}`);
+      } else if (s.d.fg && s.wanted && s.loaded && s.usable) {
         assert.equal(s.d.hit(s.control), "hud", `step ${i}`);
         assert.equal(s.d.fg, s.hud, `step ${i}`);
       }
+      if (!(s.wanted && s.loaded && s.usable))
+        assert.equal(s.hud.visible, false, `step ${i}: withdrawn`);
+    }
+  });
+
+  test(`${mode}: recreated while the HUD held the front — the new one returns, focused`, () => {
+    const s = desktop({ separate });
+    s.passTo = s.app; // without the handoff Windows could pick the program
+    s.d.activate(s.hud);
+    recreate(s);
+    assert.equal(
+      s.d.fg,
+      s.main,
+      "closeHud handed the front to the main window",
+    );
+    s.loaded = false;
+    s.usable = false;
+    s.place();
+    s.loaded = true;
+    s.usable = true;
+    s.place();
+    assert.equal(s.d.fg, s.hud);
+    assert.equal(s.d.hit(s.control), "hud");
+  });
+
+  test(`${mode}: quitting withdraws the HUD and nothing brings it back or takes the front`, () => {
+    const s = desktop({ separate });
+    s.d.activate(s.hud);
+    const place = () =>
+      hudPolicy({
+        closing: true,
+        needed: true,
+        separate,
+        visible: s.hud.visible,
+        topmost: s.hud.asked,
+        front: roleOf(s, s.d.fg),
+      });
+    for (let i = 0; i < 5; i++) {
+      const plan = place();
+      assert.equal(plan.show, false);
+      assert.equal(plan.reason, "closing");
+      assert.equal(plan.handoff, false, "no focus moves while quitting");
     }
   });
 }
@@ -332,17 +559,21 @@ test("scenario 12 — a separate viewing replaced by an embedded one while anoth
     if (!visibleAtEnd) {
       s.wanted = false;
       s.place();
+    } else {
+      // A HUD still shown and topmost at the moment the viewing changes.
+      s.api.setAlwaysOnTop(true);
+      s.api.showInactive();
     }
     // The next viewing is embedded: MPV's own window is gone.
     s.d.remove(s.mpv);
     s.wanted = true;
     const place = () => {
-      const plan = hudOrderPlan({
+      const plan = hudPolicy({
+        needed: true,
         separate: false,
         visible: s.api.isVisible(),
         topmost: s.api.isAlwaysOnTop(),
-        hudFocused: s.api.isFocused(),
-        mainFocused: s.d.fg === s.main,
+        front: roleOf(s, s.d.fg),
       });
       applyHudOrder(s.api, plan, { owner: "main" });
       if (plan.focus) s.api.focus();
@@ -355,50 +586,102 @@ test("scenario 12 — a separate viewing replaced by an embedded one while anoth
   }
 });
 
-test("hudOrderPlan: one rule for every placement", () => {
+test("hudPolicy: one decision for every placement", () => {
+  const show = (over) => hudPolicy({ needed: true, ...over });
+  // Withdrawn, with a reason, in this order.
+  assert.equal(show({ closing: true, enabled: false }).reason, "closing");
+  assert.equal(show({ enabled: false }).reason, "disabled");
+  assert.equal(show({ exists: false }).reason, "missing");
+  assert.equal(hudPolicy({ needed: false }).reason, "not-needed");
+  assert.equal(show({ loaded: false }).reason, "loading");
+  assert.equal(show({ usable: false }).reason, "silent");
+  for (const reason of ["loading", "silent", "not-needed"]) {
+    const over =
+      reason === "loading"
+        ? { loaded: false }
+        : reason === "silent"
+          ? { usable: false }
+          : { needed: false };
+    // A HUD holding the front hands it to the main window when it goes…
+    assert.equal(
+      hudPolicy({ needed: true, ...over, front: "hud" }).handoff,
+      true,
+    );
+    // …only then: never from the main window, MPV or another program…
+    for (const front of ["main", "mpv", "riwaq", "other", "none"])
+      assert.equal(hudPolicy({ needed: true, ...over, front }).handoff, false);
+    // …never to a hidden or minimised main window, never while quitting.
+    assert.equal(
+      hudPolicy({ needed: true, ...over, front: "hud", mainShown: false })
+        .handoff,
+      false,
+    );
+  }
+  assert.equal(show({ closing: true, front: "hud" }).handoff, false);
+
   // Inside Riwaq's window: never topmost, never raised; stacked above the
-  // main window before showing or after leaving the topmost band.
-  assert.deepEqual(hudOrderPlan({ visible: true }), {
-    show: true,
-    topmost: false,
-    stack: null,
-    focus: false,
-  });
-  assert.equal(hudOrderPlan({ visible: false }).stack, "owner");
-  assert.equal(hudOrderPlan({ visible: true, topmost: true }).stack, "owner");
-  assert.equal(hudOrderPlan({ mainFocused: true }).focus, true);
-  assert.equal(hudOrderPlan({ mpvFocused: true }).focus, false);
-  assert.equal(
-    hudOrderPlan({ mainFocused: true, hudFocused: true }).focus,
-    false,
-  );
-  // Over MPV's window with Riwaq or its MPV in front: topmost and raised.
-  for (const front of ["mainFocused", "mpvFocused", "hudFocused"])
-    assert.deepEqual(hudOrderPlan({ separate: true, [front]: true }), {
+  // main window before showing or after leaving the topmost band; focus
+  // only from the main window.
+  for (const front of ["hud", "main", "mpv", "riwaq", "other", "none"]) {
+    const plan = show({ visible: true, front });
+    assert.equal(plan.show, true, front);
+    assert.equal(plan.topmost, false);
+    assert.equal(plan.stack, null);
+    assert.equal(plan.covered, false);
+    assert.equal(plan.focus, front === "main", front);
+  }
+  assert.equal(show({ visible: false }).stack, "owner");
+  assert.equal(show({ visible: true, topmost: true }).stack, "owner");
+
+  // Over MPV's window with Riwaq in front: topmost, raised, covering MPV's
+  // controller; the focus comes from the main window or MPV's.
+  for (const front of RIWAQ_FRONT)
+    assert.deepEqual(show({ separate: true, front }), {
       show: true,
       topmost: true,
       stack: "top",
-      focus: front !== "hudFocused",
+      focus: front !== "hud",
+      covered: true,
+      handoff: false,
+      reason: null,
     });
-  // Another program in front: kept above MPV only if already there.
-  assert.deepEqual(
-    hudOrderPlan({ separate: true, visible: true, topmost: true }),
-    { show: true, topmost: true, stack: "mpv", focus: false },
-  );
-  for (const [visible, topmost] of [
-    [false, false],
-    [false, true],
-    [true, false],
-  ])
-    assert.deepEqual(hudOrderPlan({ separate: true, visible, topmost }), {
-      show: false,
-      topmost: false,
-      stack: null,
-      focus: false,
-    });
+  // Another program in front: withdrawn, whatever the HUD was.
+  for (const visible of [false, true])
+    for (const topmost of [false, true]) {
+      const plan = show({ separate: true, visible, topmost, front: "other" });
+      assert.equal(plan.show, false);
+      assert.equal(plan.reason, "other-front");
+      assert.equal(plan.handoff, false);
+    }
+  // No foreground, or one of Riwaq's dialogs: kept where it stands if it
+  // is already over MPV, never shown, raised or focused for it.
+  for (const front of ["none", "riwaq"]) {
+    assert.deepEqual(
+      show({ separate: true, visible: true, topmost: true, front }),
+      {
+        show: true,
+        topmost: true,
+        stack: null,
+        focus: false,
+        covered: true,
+        handoff: false,
+        reason: null,
+      },
+    );
+    for (const [visible, topmost] of [
+      [false, false],
+      [false, true],
+      [true, false],
+    ])
+      assert.equal(
+        show({ separate: true, visible, topmost, front }).show,
+        false,
+        `${front} ${visible} ${topmost}`,
+      );
+  }
 });
 
-test("applyHudOrder: steps in order, and a missing window is no error", () => {
+test("applyHudOrder: steps in order, MPV's window is never a target, and a missing window is no error", () => {
   const calls = [];
   const hud = {
     top: false,
@@ -430,6 +713,10 @@ test("applyHudOrder: steps in order, and a missing window is no error", () => {
     "moveTop",
   ]);
   calls.length = 0;
+  // Kept where it stands (no foreground, or a dialog of Riwaq's).
+  applyHudOrder(hud, { stack: null, topmost: true }, { owner: "window:1:0" });
+  assert.deepEqual(calls, []);
+  calls.length = 0;
   hud.shown = false;
   applyHudOrder(hud, { stack: "owner" }, { owner: "window:1:0" });
   assert.deepEqual(calls, [
@@ -438,9 +725,9 @@ test("applyHudOrder: steps in order, and a missing window is no error", () => {
     "showInactive",
   ]);
   calls.length = 0;
-  hud.top = true;
+  hud.shown = true;
   assert.deepEqual(
-    applyHudOrder(hud, { stack: "mpv", topmost: true }, { mpv: "bogus" }),
+    applyHudOrder(hud, { stack: "owner" }, { owner: "bogus" }),
     [],
   );
   assert.deepEqual(calls, []);

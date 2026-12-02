@@ -6,7 +6,7 @@ import {
   LifeLog,
   RESTORE_STALL_MS,
   RestoreProbe,
-  hudOrderPlan,
+  hudPolicy,
 } from "../core/window-life.mjs";
 
 // Codex's 0.58 review, P2: the restore probe measures a frame callback, not
@@ -136,43 +136,51 @@ test("a timeout after minimising again does not count as a renderer stall", asyn
 });
 
 test("the HUD takes the focus only from Riwaq's own windows, and no placement raises it over another program", () => {
-  // Another program is in front: no focus, no raise, on any placement
-  // (Codex's second 0.58 review, P2: the 400 ms follow-up used to raise).
+  // Another program (or nothing) is in front: no focus, no raise, on any
+  // placement (Codex's second 0.58 review, P2: the 400 ms follow-up used to
+  // raise; round 4: who is in front comes from Win32, not Electron).
   for (const separate of [false, true])
     for (const visible of [false, true])
-      for (const topmost of [false, true]) {
-        const plan = hudOrderPlan({ separate, visible, topmost });
-        assert.equal(plan.focus, false);
-        assert.notEqual(plan.stack, "top", `${separate} ${visible} ${topmost}`);
-        if (separate) assert.equal(plan.topmost, visible && topmost);
-      }
+      for (const topmost of [false, true])
+        for (const front of ["other", "none", "riwaq"]) {
+          const plan = hudPolicy({
+            needed: true,
+            separate,
+            visible,
+            topmost,
+            front,
+          });
+          assert.equal(plan.focus, false);
+          assert.equal(plan.handoff, false);
+          assert.notEqual(
+            plan.stack,
+            "top",
+            `${separate} ${visible} ${topmost}`,
+          );
+          if (separate)
+            assert.equal(
+              plan.show,
+              front !== "other" && visible && topmost,
+              `${front} ${visible} ${topmost}`,
+            );
+        }
   // Riwaq's main window is in front: the HUD takes the focus before the
   // first press (docs/PLAYER-INPUT-2026-10-15.md).
-  assert.deepEqual(hudOrderPlan({ visible: true, mainFocused: true }), {
-    show: true,
-    topmost: false,
-    stack: null,
-    focus: true,
-  });
+  const main = hudPolicy({ needed: true, visible: true, front: "main" });
+  assert.equal(main.show && main.focus, true);
+  assert.equal(main.stack, null);
   // Already focused: nothing to transfer.
-  assert.equal(
-    hudOrderPlan({ mainFocused: true, hudFocused: true }).focus,
-    false,
-  );
+  assert.equal(hudPolicy({ needed: true, front: "hud" }).focus, false);
   // MPV's own window counts only in the separate layout.
-  assert.equal(hudOrderPlan({ mpvFocused: true }).focus, false);
-  assert.deepEqual(hudOrderPlan({ separate: true, mpvFocused: true }), {
-    show: true,
-    topmost: true,
-    stack: "top",
-    focus: true,
-  });
-  assert.deepEqual(hudOrderPlan({ separate: true, hudFocused: true }), {
-    show: true,
-    topmost: true,
-    stack: "top",
-    focus: false,
-  });
+  assert.equal(hudPolicy({ needed: true, front: "mpv" }).focus, false);
+  for (const front of ["mpv", "main"]) {
+    const plan = hudPolicy({ needed: true, separate: true, front });
+    assert.equal(plan.stack, "top");
+    assert.equal(plan.focus, true);
+  }
+  const held = hudPolicy({ needed: true, separate: true, front: "hud" });
+  assert.equal(held.stack, "top");
+  assert.equal(held.focus, false);
 });
 
 test("main's placement and re-checks follow the plan, and nothing restore-driven raises the main window", () => {
@@ -184,10 +192,14 @@ test("main's placement and re-checks follow the plan, and nothing restore-driven
     main.indexOf("function placeHud("),
     main.indexOf("function reconcileWindow("),
   );
-  // Every focus and every change of the HUD's order comes from the plan.
+  // Every focus and every change of the HUD's order comes from the plan,
+  // and the main window takes the front only through the plan's handoff.
   assert.equal(place.match(/hud\.focus\(\)/g).length, 1);
   assert.match(place, /if \(plan\.focus\) hud\.focus\(\);/);
   assert.match(place, /applyHudOrder\(hud, plan, \{/);
+  assert.equal(place.match(/handFront\(\)/g).length, 1);
+  assert.match(place, /if \(plan\.handoff\) handFront\(\);/);
+  assert.doesNotMatch(place, /window\.focus\(\)/);
   assert.doesNotMatch(
     place,
     /hud\.moveTop\(\)|setAlwaysOnTop\(true|setAlwaysOnTop\(separate/,

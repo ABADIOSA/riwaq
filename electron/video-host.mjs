@@ -68,11 +68,34 @@ const isIconic = user32.func("bool __stdcall IsIconic(void *h)");
 // block on the hung thread itself (issue #162).
 const isHung = user32.func("bool __stdcall IsHungAppWindow(void *h)");
 const foreground = user32.func("void * __stdcall GetForegroundWindow()");
-const ownedBy = (h, pid) => {
+const processOf = (h) => {
   const out = [0];
   threadOf(h, out);
-  return out[0] === pid;
+  return out[0];
 };
+const ownedBy = (h, pid) => processOf(h) === pid;
+
+/** A BrowserWindow's native handle (getNativeWindowHandle) as a pointer. */
+export function handleOf(buffer) {
+  if (!buffer?.length) return null;
+  return buffer.length === 8
+    ? buffer.readBigUInt64LE()
+    : BigInt(buffer.readUInt32LE());
+}
+
+/**
+ * The foreground window and the process that owns it, for main's HUD policy
+ * (core/window-life.mjs frontRole). Only read: nothing is activated, moved
+ * or hooked, and no message is sent to that window's thread.
+ */
+export function foregroundWindow() {
+  const handle = foreground();
+  if (!handle) return { handle: null, pid: 0 };
+  const value = BigInt(handle);
+  return value
+    ? { handle: value, pid: processOf(handle) }
+    : { handle: null, pid: 0 };
+}
 
 let mpvWindow = null;
 /**
@@ -108,21 +131,15 @@ export function processWindow(pid) {
     visible: !!isVisible(mpvWindow),
     minimized: !!isIconic(mpvWindow),
     focused: foreground() === mpvWindow,
-    // Electron's media source form of the handle (koffi 3 pointers are
-    // BigInt), for the HUD's BrowserWindow.moveAbove (core/window-life.mjs
-    // hudOrderPlan). MPV's window itself is never moved.
-    sourceId: `window:${BigInt(mpvWindow)}:0`,
+    // For core/window-life.mjs frontRole: this viewing's MPV window, by value.
+    handle: BigInt(mpvWindow),
   };
 }
 
 export class VideoHost {
   constructor(window) {
     this.window = window;
-    const native = window.getNativeWindowHandle();
-    this.parent =
-      native.length === 8
-        ? native.readBigUInt64LE()
-        : BigInt(native.readUInt32LE());
+    this.parent = handleOf(window.getNativeWindowHandle());
     setStyle(this.parent, -16, getStyle(this.parent, -16) | 0x02000000);
     // WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, hidden until React reports layout.
     this.handle = createWindow(

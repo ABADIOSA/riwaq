@@ -222,60 +222,155 @@ export class RestoreProbe {
 }
 
 /**
- * Where the HUD stands among the windows, and whether it takes the focus,
- * for one placement (Codex's 0.58 reviews, P2). One rule for every
- * placement: a player update, the 400 ms follow-up of MPV's own window, and
- * the re-checks after a restore, a wake or an unlock (SettlePasses).
+ * Who holds the foreground, by Win32 (electron/video-host.mjs
+ * foregroundWindow), never by Electron's own focus flags: Codex's native
+ * runs of the 0.58 candidate saw the HUD raised over a program that Win32
+ * reported in front (native/separate-ordinary-and-dialog.json), and main's
+ * placement had read who was in front from `isFocused()`.
  *
- * Riwaq is in front (`front`) when the foreground window is its main
- * window, the HUD or, in the separate layout, the viewing's own MPV window.
+ * - "hud", "main": Riwaq's HUD or main window (the handles main holds).
+ * - "mpv": the viewing's own MPV window, found by MPV's process (separate
+ *   layout); an embedded MPV is a child, so its foreground is "main".
+ * - "riwaq": another window of Riwaq's own process (a dialog, a menu).
+ * - "other": any window of another program.
+ * - "none": no foreground window (a switch in progress, the lock screen).
  *
- * - Inside Riwaq's window (embedded): never topmost and never raised. The
- *   main window owns the HUD, so Windows keeps it above that window and
- *   under whatever program is in front. Before it is shown, and when it
- *   leaves the topmost band after a separate viewing, it is stacked
- *   directly above the main window (`stack: "owner"`): a hidden window
- *   keeps an old place in the order, and leaving the topmost band
- *   (HWND_NOTOPMOST) puts a window over every normal window, the program in
- *   front included.
- * - Over MPV's own window (separate): that window is on top (`--ontop`), so
- *   the HUD must be too. While Riwaq is in front it is made topmost and
- *   raised over MPV (`stack: "top"`). While another program is, it is never
- *   raised, never made topmost and never newly shown: Codex's second review
- *   found the 400 ms follow-up raising it over a topmost program in front,
- *   where Windows hit-tested the HUD at that program's button. A HUD that
- *   already stands over MPV stays, stacked directly above MPV's window
- *   (`stack: "mpv"`), so it never sits over a window above MPV; one not
- *   shown, or not topmost, is withdrawn (`show: false`) until Riwaq is in
- *   front again, and MPV's own controller stands in meanwhile.
+ * Handles compare by value (koffi 3 gives BigInt pointers).
+ */
+export function frontRole({ handle, pid, main, hud, mpv, own } = {}) {
+  if (!handle) return "none";
+  if (hud && handle === hud) return "hud";
+  if (main && handle === main) return "main";
+  if (mpv && handle === mpv) return "mpv";
+  if (own && pid === own) return "riwaq";
+  return "other";
+}
+
+/** Riwaq itself is in front: its main window, its HUD or its MPV window. */
+export const RIWAQ_FRONT = Object.freeze(["hud", "main", "mpv"]);
+
+/**
+ * The HUD's whole lifecycle in one decision (0.58 round 4, docs/Riwaq-
+ * v0.58.0-Claude-Remediation-Round4-Result-AR.md). Every placement asks it:
+ * a player update, the HUD's load and heartbeat, the 400 ms follow-up of
+ * MPV's own window, the re-checks after a restore, a wake or an unlock, a
+ * blur, a reload, a recreation, the end of a viewing and the start of
+ * quitting. It separates what the 0.58 candidate folded together:
+ *
+ *   should exist → loaded → reported for this viewing (usable) → needed by
+ *   the viewing (where it can stand) → allowed in front → shown → ordered →
+ *   focused.
+ *
+ * Inputs:
+ * - `enabled`: the HUD setting; `closing`: Riwaq began to quit or its
+ *   window to close (nothing is shown, raised or focused from then on).
+ * - `needed`: a viewing needs controls where the HUD can stand (core/hud.mjs
+ *   hudVisible and a rectangle: active, not the mini player, the surface
+ *   shown or the separate layout, not minimised).
+ * - `exists`, `loaded`, `usable`: a HUD window, its page loaded, and its
+ *   heartbeat for this viewing (HudHealth.usable). A HUD whose page is
+ *   loading or has not yet reported is withdrawn, never left on screen as
+ *   an empty layer.
+ * - `visible`, `topmost`: the HUD as it is now.
+ * - `front`: `frontRole`; `mainShown`: the main window is shown and not
+ *   minimised (so it can take the focus back).
+ *
+ * The answer (`show: false` is the one withdrawal path in main):
+ * - Inside Riwaq's window (embedded): shown, never topmost and never
+ *   raised; the main window owns it, so Windows keeps it above that window
+ *   and under whatever program is in front. Before it is shown, and when it
+ *   leaves the topmost band after a separate viewing, it is stacked directly
+ *   above the main window (`stack: "owner"`): a hidden window keeps an old
+ *   place in the order, and leaving the topmost band (HWND_NOTOPMOST) puts a
+ *   window over every normal window, the program in front included.
+ * - Over MPV's own window (separate): that window is on top (`--ontop`, the
+ *   owner's choice), so the HUD must be too, and a topmost HUD can stand
+ *   over a program in front. It is therefore shown, topmost and raised
+ *   (`stack: "top"`) only while Riwaq is in front (`RIWAQ_FRONT`), and
+ *   withdrawn while another program is: hidden windows are never
+ *   hit-tested, so no ordering of Windows' can give it that program's
+ *   clicks, and MPV's own controller stands in (`covered: false`). With no
+ *   foreground window, or one of Riwaq's dialogs in front, a HUD already
+ *   standing over MPV stays without being raised or focused, and one that
+ *   is not is not shown.
  * - `focus`: the HUD takes the focus only from Riwaq's main window or, in
  *   the separate layout, its MPV window, so the first press on the controls
  *   is not eaten by an activation (docs/PLAYER-INPUT-2026-10-15.md); never
- *   from another program.
- * Nothing here shows, restores, focuses or raises the main window.
+ *   from another program or one of Riwaq's dialogs.
+ * - `handoff`: withdrawing a HUD that holds the foreground hands it to the
+ *   main window first (only while that window is shown and Riwaq is not
+ *   quitting). Hiding or destroying the active window lets Windows pick
+ *   another, which can be another program's; Riwaq then no longer counts
+ *   as in front, and a separate HUD would wait for the viewer to come back.
+ *   That is the likely cause of the separate HUD that never came back after
+ *   its page reloaded (Codex's native run: ready, not visible, not
+ *   focused; which window Windows chose was not recorded, and `front` in
+ *   the diagnostic now is). The handoff keeps the foreground Riwaq already
+ *   had; it never takes it from another program.
+ * - `reason`: why it is withdrawn, for the diagnostic.
+ * Apart from that handoff, nothing here focuses, shows, restores or raises
+ * the main window.
  */
-export function hudOrderPlan({
+export function hudPolicy({
+  enabled = true,
+  closing = false,
+  needed = false,
   separate = false,
+  exists = true,
+  loaded = true,
+  usable = true,
   visible = false,
   topmost = false,
-  hudFocused = false,
-  mainFocused = false,
-  mpvFocused = false,
+  front = "none",
+  mainShown = true,
 } = {}) {
-  const ours = mainFocused || (separate && mpvFocused);
-  const focus = !hudFocused && ours;
+  const withdraw = (reason) => ({
+    show: false,
+    topmost: false,
+    stack: null,
+    focus: false,
+    covered: false,
+    handoff: front === "hud" && mainShown && !closing,
+    reason,
+  });
+  if (closing) return withdraw("closing");
+  if (!enabled) return withdraw("disabled");
+  if (!exists) return withdraw("missing");
+  if (!needed) return withdraw("not-needed");
+  if (!loaded) return withdraw("loading");
+  if (!usable) return withdraw("silent");
   if (!separate)
     return {
       show: true,
       topmost: false,
       stack: visible && !topmost ? null : "owner",
-      focus,
+      focus: front === "main",
+      covered: false,
+      handoff: false,
+      reason: null,
     };
-  if (ours || hudFocused)
-    return { show: true, topmost: true, stack: "top", focus };
+  if (RIWAQ_FRONT.includes(front))
+    return {
+      show: true,
+      topmost: true,
+      stack: "top",
+      focus: front !== "hud",
+      covered: true,
+      handoff: false,
+      reason: null,
+    };
+  if (front === "other") return withdraw("other-front");
   if (visible && topmost)
-    return { show: true, topmost: true, stack: "mpv", focus: false };
-  return { show: false, topmost: false, stack: null, focus: false };
+    return {
+      show: true,
+      topmost: true,
+      stack: null,
+      focus: false,
+      covered: true,
+      handoff: false,
+      reason: null,
+    };
+  return withdraw(front === "riwaq" ? "dialog-front" : "no-front");
 }
 
 /**

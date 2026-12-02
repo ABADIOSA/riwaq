@@ -292,15 +292,21 @@ test("a hang is waited for, offered a reload once when it lasts, and forgotten w
 
 test("main wires the keeper, the passes and the page's crash and hang handling", () => {
   const main = read("electron/main.mjs");
-  // The HUD records what main asked before Windows can show it again.
+  // The HUD records what main asked before Windows can show it again; the
+  // one withdrawal path (round 4, hudPolicy) hands off, hides, and leaves
+  // the topmost band.
   const place = main.slice(main.indexOf("function placeHud("));
-  const hideBranch = place.slice(place.indexOf("if (!show) {"));
   assert.match(
-    hideBranch.slice(0, 600),
-    /hudKeeper\.showing\(false\);\n\s+if \(hud\.isVisible\(\)\) hud\.hide\(\);/,
+    place,
+    /if \(!plan\.show\) \{\n\s+withdrawHud\(plan\);\n\s+return;/,
   );
+  const hideBranch = main.slice(main.indexOf("function withdrawHud("));
   assert.match(
     hideBranch.slice(0, 700),
+    /hudKeeper\.showing\(false\);\n\s+if \(hud && !hud\.isDestroyed\(\)\) \{\n\s+if \(plan\.handoff\) handFront\(\);\n\s+if \(hud\.isVisible\(\)\) hud\.hide\(\);/,
+  );
+  assert.match(
+    hideBranch.slice(0, 800),
     /if \(hud\.isAlwaysOnTop\(\)\) hud\.setAlwaysOnTop\(false\)/,
   );
   assert.match(
@@ -309,7 +315,7 @@ test("main wires the keeper, the passes and the page's crash and hang handling",
   );
   assert.match(
     main,
-    /hud\.on\("show", \(\) => \{\n\s+if \(hudKeeper\.appeared\(\) !== "stale"\) return;/,
+    /own\.on\("show", \(\) => \{\n\s+if \(!current\(\) \|\| hudKeeper\.appeared\(\) !== "stale"\) return;/,
   );
   // The minimise records the HUD before placing it.
   const minimize = main.slice(main.indexOf('window.on("minimize"'));

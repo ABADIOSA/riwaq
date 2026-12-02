@@ -135,7 +135,13 @@ import { Thumbnailer } from "./thumbnails.mjs";
 import { previewBlocked } from "../core/trickplay.mjs";
 import { dropKind } from "../core/drop.mjs";
 import { nextSource, playableKeys } from "../core/failover.mjs";
-import { VideoHost, processWindow, showSystemCursor } from "./video-host.mjs";
+import {
+  VideoHost,
+  foregroundWindow,
+  handleOf,
+  processWindow,
+  showSystemCursor,
+} from "./video-host.mjs";
 import { announcementLink } from "../core/announcements.mjs";
 import { OwnerDevice } from "./owner.mjs";
 import { CursorGate, cursorHidden } from "../core/cursor.mjs";
@@ -163,7 +169,8 @@ import {
   RESTORE_FRAME_MS,
   RestoreProbe,
   SettlePasses,
-  hudOrderPlan,
+  frontRole,
+  hudPolicy,
 } from "../core/window-life.mjs";
 
 protocol.registerSchemesAsPrivileged([
@@ -716,8 +723,18 @@ function setMediaKeys(on) {
 // Parsed addon subtitles for quick sync, a few at a time.
 const cueCache = new Map();
 // The HUD: a transparent window over the video surface; see core/hud.mjs.
+// Its lifecycle follows one decision, core/window-life.mjs hudPolicy.
 let hud = null;
 let hudReady = false;
+// The HUD window's native handle and how many HUD windows this run made
+// (a replacement, a recreation), for the policy and the diagnostic.
+let hudHandle = null;
+let hudGeneration = 0;
+// Riwaq began to quit or its main window to close: the HUD is withdrawn and
+// never shown, raised or handed the foreground again.
+let hudClosing = false;
+// The last placement's answer, for the diagnostic: flags and a reason word.
+let hudDecision = null;
 const hudHealth = new HudHealth();
 let surfaceShown = false;
 // Whether the HUD's controls are asleep, reported by the HUD page.
@@ -820,14 +837,22 @@ function checkPrayer(now = new Date()) {
 }
 const overlayEnabled = () =>
   !process.env.RIWAQ_SMOKE && client?.state.settings.playerOverlay !== false;
-/** Creates the HUD once; it stays hidden until a viewing needs it. */
+/**
+ * Creates the HUD once; it stays hidden until a viewing needs it. Every
+ * handler belongs to the window it was made for: a HUD replaced by
+ * `closeHud` + `ensureHud` (F8, a retired HUD, the setting) may still report
+ * its load failing, its renderer going or its window closing after the new
+ * one exists, and none of that may touch the new one.
+ */
 function ensureHud() {
-  if (!overlayEnabled() || !window || window.isDestroyed()) return null;
+  if (hudClosing || !overlayEnabled() || !window || window.isDestroyed())
+    return null;
   if (hud && !hud.isDestroyed()) return hud;
   hudReady = false;
   hudHealth.reset();
+  let own;
   try {
-    hud = new BrowserWindow({
+    own = new BrowserWindow({
       parent: window,
       show: false,
       frame: false,
@@ -858,11 +883,21 @@ function ensureHud() {
     player?.setOverlay(false);
     return null;
   }
-  hud.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  hud = own;
+  hudGeneration += 1;
+  try {
+    hudHandle = handleOf(own.getNativeWindowHandle());
+  } catch {
+    hudHandle = null;
+  }
+  // Only the current HUD's events count (see above).
+  const current = () => hud === own && !own.isDestroyed();
+  own.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   // The focused HUD's renderer may be the thing that froze. Keep its
   // default recovery key in main, ahead of DOM/React and its event loop.
-  hud.webContents.on("before-input-event", (event, input) => {
+  own.webContents.on("before-input-event", (event, input) => {
     if (
+      current() &&
       input.type === "keyDown" &&
       input.key === "F8" &&
       !input.control &&
@@ -878,50 +913,132 @@ function ensureHud() {
         ?.catch((error) => logError("hudRecovery", error));
     }
   });
-  hud.webContents.on("will-navigate", onDropNavigate);
-  hud.webContents.on("did-start-loading", () => {
+  own.webContents.on("will-navigate", onDropNavigate);
+  // A reload (or any new load) withdraws the HUD until its page loaded and
+  // reported this viewing again; MPV's controller stands in meanwhile, and
+  // the foreground the HUD held stays with Riwaq (hudPolicy `handoff`).
+  own.webContents.on("did-start-loading", () => {
+    if (!current()) return;
     hudReady = false;
     hudHealth.reset();
     placeHud();
   });
-  hud.webContents.on("did-finish-load", () => {
+  own.webContents.on("did-finish-load", () => {
+    if (!current()) return;
     hudReady = true;
     placeHud();
   });
-  hud.webContents.on("render-process-gone", () => closeHud());
+  own.webContents.on("render-process-gone", () => {
+    if (current()) closeHud();
+  });
   // Windows shows an owned window again when its owner is restored, if it
   // hid it at the minimise. One main did not ask for is placed again, which
   // hides it unless a viewing needs it (core/window-life.mjs).
-  hud.on("show", () => {
-    if (hudKeeper.appeared() !== "stale") return;
+  own.on("show", () => {
+    if (!current() || hudKeeper.appeared() !== "stale") return;
     lifeLog.add("hud-returned");
     setTimeout(() => placeHud(), 0);
   });
-  hud.on("closed", () => {
+  // Another program took the foreground from the HUD: over MPV's window it
+  // is withdrawn now, not at the next follow-up (hudPolicy).
+  own.on("blur", () => {
+    if (current()) setTimeout(followFront, 0);
+  });
+  own.on("closed", () => {
+    if (hud !== own) return;
     hud = null;
+    hudHandle = null;
     hudKeeper.showing(false);
     hudReady = false;
     hudHealth.reset();
     hudIdle = false;
     cursorGate.release();
+    player?.setCovered(false);
     player?.setOverlay(false);
   });
-  hud
+  own
     .loadFile(fileURLToPath(new URL("../dist/index.html", import.meta.url)), {
       hash: "hud",
     })
-    .catch(() => closeHud());
-  return hud;
+    .catch(() => {
+      if (current()) closeHud();
+    });
+  return own;
 }
+/**
+ * Closes the HUD window (its renderer went away, F8 replaces it, a retired
+ * HUD, the setting). Its events stop counting first (`ensureHud`). A HUD
+ * that held the foreground hands it to the main window before it goes, as
+ * a withdrawal does (hudPolicy `handoff`), so Windows does not pass it to
+ * another program and leave Riwaq out of the front.
+ */
 function closeHud() {
+  const own = hud;
+  const front = own && !own.isDestroyed() ? hudFront(null) : "none";
+  hud = null;
+  hudHandle = null;
   hudIdle = false;
   cursorGate.release();
   hudKeeper.showing(false);
-  if (hud && !hud.isDestroyed()) hud.destroy();
-  hud = null;
   hudReady = false;
   hudHealth.reset();
+  player?.setCovered(false);
   player?.setOverlay(false);
+  if (!own || own.isDestroyed()) return;
+  if (front === "hud" && !hudClosing) handFront();
+  own.destroy();
+}
+/**
+ * Who holds the foreground (core/window-life.mjs frontRole), from Win32 on
+ * Windows; Electron's flags elsewhere (tests, development). `native` is
+ * MPV's own window in the separate layout (`separateNative`), or null.
+ */
+function hudFront(native) {
+  const main =
+    window && !window.isDestroyed()
+      ? handleOf(window.getNativeWindowHandle())
+      : null;
+  if (process.platform === "win32") {
+    try {
+      return frontRole({
+        ...foregroundWindow(),
+        main,
+        hud: hud && !hud.isDestroyed() ? hudHandle : null,
+        mpv: native?.handle ?? null,
+        own: process.pid,
+      });
+    } catch {
+      /* Fall back to Electron's view below. */
+    }
+  }
+  if (hud && !hud.isDestroyed() && hud.isFocused()) return "hud";
+  if (window && !window.isDestroyed() && window.isFocused()) return "main";
+  if (native?.focused) return "mpv";
+  return BrowserWindow.getFocusedWindow() ? "riwaq" : "other";
+}
+/**
+ * The HUD holds the foreground and is about to be hidden or closed: the
+ * main window takes it (hudPolicy `handoff`). Only while that window is
+ * shown and not minimised; it is Riwaq's own foreground, never another
+ * program's.
+ */
+function handFront() {
+  try {
+    if (
+      !hudClosing &&
+      window &&
+      !window.isDestroyed() &&
+      window.isVisible() &&
+      !window.isMinimized()
+    )
+      window.focus();
+  } catch (error) {
+    logError("hud", error);
+  }
+}
+/** Over MPV's own window, the HUD follows who is in front (hudPolicy). */
+function followFront() {
+  if (player?.state.active && player.state.separate) placeHud();
 }
 /**
  * MPV's own true-HDR window as Win32 reports it (client area in physical
@@ -946,73 +1063,72 @@ function separateHudRect(native = separateNative()) {
 }
 /**
  * Places the HUD exactly over the video surface, or over MPV's own true-HDR
- * window, or hides it. Every caller (player updates, the 400 ms follow-up of
- * MPV's window, the re-checks after a restore, a wake or an unlock) follows
- * one ordering rule, core/window-life.mjs hudOrderPlan: over MPV's window
- * the HUD is topmost and raised only while Riwaq or its MPV is in front,
- * and never raised, made topmost or newly shown over another program.
+ * window, or withdraws it. Every caller (player updates, the HUD's load and
+ * heartbeat, the 400 ms follow-up of MPV's window, a blur, the re-checks
+ * after a restore, a wake or an unlock) asks one decision,
+ * core/window-life.mjs hudPolicy, with who is in front read from Win32:
+ * over MPV's window the HUD is shown, topmost and raised only while Riwaq
+ * or its MPV is in front, and withdrawn while another program is.
  */
 function placeHud() {
-  const separate = !!player?.state.active && !!player.state.separate;
-  if (
-    !hud ||
-    hud.isDestroyed() ||
-    !hudReady ||
-    !window ||
-    window.isDestroyed()
-  ) {
-    player?.setOverlay(false);
-    player?.setCovered(false);
-    return;
-  }
+  const state = player?.state || {};
+  const separate = !!state.active && !!state.separate;
+  const exists = !!hud && !hud.isDestroyed();
+  const windowOk = !!window && !window.isDestroyed();
+  const native = exists && separate ? separateNative() : null;
+  const rect =
+    exists && windowOk
+      ? separate
+        ? separateHudRect(native)
+        : hudRect({
+            content: window.getContentBounds(),
+            surface: videoHost?.last,
+            zoom: appliedZoom || 1,
+          })
+      : null;
+  const needed =
+    !!rect &&
+    hudVisible({
+      enabled: overlayEnabled(),
+      player: state,
+      surfaceVisible: surfaceShown,
+      minimized: !windowOk || window.isMinimized(),
+    });
+  const front = exists ? hudFront(native) : "none";
+  const plan = hudPolicy({
+    enabled: overlayEnabled(),
+    closing: hudClosing || !windowOk,
+    needed,
+    separate,
+    exists,
+    loaded: hudReady,
+    usable: hudHealth.usable(state),
+    visible: exists && hud.isVisible(),
+    topmost: exists && hud.isAlwaysOnTop(),
+    front,
+    mainShown: windowOk && window.isVisible() && !window.isMinimized(),
+  });
+  hudDecision = {
+    show: plan.show,
+    reason: plan.reason,
+    front,
+    focus: plan.focus,
+    handoff: plan.handoff,
+    at: Date.now(),
+  };
   // Readiness drives the theater layout; temporary surface hiding during a
   // ResizeObserver cleanup must not flip that layout back and forth, and
   // neither must the moment between a new viewing and the HUD's first
   // report for it (HudHealth.alive). Covering needs that report.
-  const healthy = overlayEnabled() && hudHealth.usable(player?.state);
-  player?.setOverlay(overlayEnabled() && hudHealth.alive(player?.state));
-  const native = separate ? separateNative() : null;
-  const rect = separate
-    ? separateHudRect(native)
-    : hudRect({
-        content: window.getContentBounds(),
-        surface: videoHost?.last,
-        zoom: appliedZoom || 1,
-      });
-  const wanted =
-    rect &&
-    hudVisible({
-      enabled: overlayEnabled(),
-      player: player?.state,
-      surfaceVisible: surfaceShown,
-      minimized: window.isMinimized(),
-    }) &&
-    healthy;
-  // Who is in front decides where the HUD may stand (hudOrderPlan): over
-  // MPV's window it is withdrawn rather than shown or raised over another
-  // program.
-  const plan =
-    wanted &&
-    hudOrderPlan({
-      separate,
-      visible: hud.isVisible(),
-      topmost: hud.isAlwaysOnTop(),
-      hudFocused: hud.isFocused(),
-      mainFocused: window.isFocused(),
-      mpvFocused: separate && !!native?.focused,
-    });
-  const show = !!plan?.show;
-  // MPV's own controller stands in while the HUD cannot cover its window.
-  if (!show) {
-    player?.setCovered(false);
-    // A HUD Windows hid with its minimised owner is not "visible" here, and
-    // comes back with it: `hudKeeper` remembers that (core/window-life.mjs).
-    hudKeeper.showing(false);
-    if (hud.isVisible()) hud.hide();
-    // Never leave an idle HUD above every window (MPV's true-HDR layout).
-    if (hud.isAlwaysOnTop()) hud.setAlwaysOnTop(false);
-    hudIdle = false;
-    cursorGate.release();
+  player?.setOverlay(
+    exists &&
+      hudReady &&
+      windowOk &&
+      overlayEnabled() &&
+      hudHealth.alive(state),
+  );
+  if (!plan.show) {
+    withdrawHud(plan);
     return;
   }
   try {
@@ -1020,18 +1136,15 @@ function placeHud() {
     // window only when its rectangle changed.
     if (!sameRect(hud.getBounds(), rect)) hud.setBounds(rect);
     hudKeeper.showing(true);
-    // Topmost band, shown, and its place in the order, as planned: above
+    // Topmost band, shown, and its place in the order, as decided: above
     // the main window inside it; over MPV's window raised only while Riwaq
     // or its MPV is in front (electron/hud-order.mjs).
-    applyHudOrder(hud, plan, {
-      owner: window.getMediaSourceId(),
-      mpv: native?.sourceId,
-    });
+    applyHudOrder(hud, plan, { owner: window.getMediaSourceId() });
     // Windows may consume the activating mouse-down of an inactive window.
     // Transfer focus while OUR player owns it, before that first press;
     // never take it from another application, on any placement.
     if (plan.focus) hud.focus();
-    player?.setCovered(!!(separate && hud.isVisible()));
+    player?.setCovered(!!(plan.covered && hud.isVisible()));
   } catch (error) {
     hudHealth.reset();
     player?.setCovered(false);
@@ -1040,18 +1153,38 @@ function placeHud() {
   }
 }
 /**
+ * The one withdrawal path (hudPolicy `show: false`): MPV's own controller
+ * stands in, the HUD is hidden and leaves the topmost band, and a HUD that
+ * held the foreground hands it to the main window first.
+ */
+function withdrawHud(plan) {
+  player?.setCovered(false);
+  // A HUD Windows hid with its minimised owner is not "visible" here, and
+  // comes back with it: `hudKeeper` remembers that (core/window-life.mjs).
+  hudKeeper.showing(false);
+  if (hud && !hud.isDestroyed()) {
+    if (plan.handoff) handFront();
+    if (hud.isVisible()) hud.hide();
+    // Never leave an idle HUD above every window (MPV's true-HDR layout).
+    if (hud.isAlwaysOnTop()) hud.setAlwaysOnTop(false);
+  }
+  hudIdle = false;
+  cursorGate.release();
+}
+/**
  * One re-check of the windows after a restore, an unlock or a wake (issue
  * #162): the HUD where a viewing needs it and nowhere else, the video
  * surface placed again if it was hidden while the window had no client
  * area, the window state for the title bar. Idempotent. It never shows,
  * restores, focuses or raises the main window, and never takes the focus
- * from another program; its HUD placement follows the one rule every
- * placement does (core/window-life.mjs hudOrderPlan): the HUD may take the
- * focus only from Riwaq's own focused window, and is raised only in the
+ * from another program; its HUD placement follows the one decision every
+ * placement asks (core/window-life.mjs hudPolicy): the HUD may take the
+ * focus only from Riwaq's own window in front, and is raised only in the
  * separate layout while Riwaq or its MPV is in front.
  */
 function reconcileWindow(reason, index = 0, total = 1) {
-  if (!window || window.isDestroyed() || window.isMinimized()) return;
+  if (hudClosing || !window || window.isDestroyed() || window.isMinimized())
+    return;
   if (hudKeeper.retired) {
     hudKeeper.recreated();
     ensureHud();
@@ -3359,7 +3492,12 @@ app
       window.on("unmaximize", windowChanged);
       window.on("enter-full-screen", windowChanged);
       window.on("leave-full-screen", windowChanged);
-      window.on("blur", () => windowDrag({ phase: "end" }));
+      window.on("blur", () => {
+        windowDrag({ phase: "end" });
+        // A program taking the front from Riwaq's window during a true-HDR
+        // viewing: the HUD over MPV's window is withdrawn now (hudPolicy).
+        setTimeout(followFront, 0);
+      });
       // Issue #162: Windows brings the HUD back by itself during a restore;
       // the windows are checked again over the next moment and once more
       // after (core/window-life.mjs RESTORE_PASSES). Nothing takes focus.
@@ -3584,13 +3722,13 @@ app
       cursorCheck = checkCursor;
       setInterval(checkCursor, 150);
       // MPV's own true-HDR window moves and resizes by itself (its full
-      // screen key, another monitor): the HUD follows it. Inside Riwaq's
-      // window every change of the surface already places it. Following is
-      // not raising: over another program in front, this placement never
-      // lifts the HUD (core/window-life.mjs hudOrderPlan).
-      setInterval(() => {
-        if (player.state.active && player.state.separate) placeHud();
-      }, 400);
+      // screen key, another monitor), and the foreground can pass between
+      // MPV's window and another program with no event in Riwaq: the HUD
+      // follows both. Inside Riwaq's window every change of the surface
+      // already places it. Following is not raising: with another program
+      // in front, this placement withdraws the HUD (core/window-life.mjs
+      // hudPolicy).
+      setInterval(followFront, 400);
       // Sound without a picture: start again once in the compatibility
       // mode, and say so; a second failure points at the diagnostic.
       player.onVideoFailed = () => {
@@ -3719,7 +3857,12 @@ app
         new URL("../dist/index.html", import.meta.url),
       );
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      window.on("close", () => playbackRequest.cancel());
+      window.on("close", () => {
+        playbackRequest.cancel();
+        // Closing the main window quits Riwaq (window-all-closed): the HUD
+        // it owns is withdrawn, never shown or handed the foreground again.
+        hudClosing = true;
+      });
       window.webContents.on("will-navigate", onDropNavigate);
       // Cut, copy, paste, delete and select all in text fields (#131).
       attachTextMenu(window.webContents, { t, beforeShow: syncLanguage });
@@ -3806,6 +3949,10 @@ app.on("before-quit", (event) => {
   // long the player, downloads and the account take to settle.
   pageRecovery?.shutdown();
   player?.interruptHang();
+  // The HUD is never shown, raised or handed the foreground again; its
+  // pending placements (the follow-up, a blur, a settle pass) find nothing
+  // to do (core/window-life.mjs hudPolicy `closing`).
+  hudClosing = true;
   if (closing) return;
   event.preventDefault();
   closing = true;
