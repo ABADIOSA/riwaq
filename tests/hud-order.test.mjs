@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RIWAQ_FRONT, hudPolicy } from "../core/window-life.mjs";
+import { RIWAQ_FRONT, hudPolicy, mayAskNow } from "../core/window-life.mjs";
 import { applyHudOrder } from "../electron/hud-order.mjs";
 
 // Codex's 0.58 reviews, P2, and the final independent review (round 4):
@@ -679,6 +679,15 @@ test("hudPolicy: one decision for every placement", () => {
         `${front} ${visible} ${topmost}`,
       );
   }
+});
+
+test("mayAskNow: a question about the main page waits for Riwaq in front and for MPV's window to stop covering the screen", () => {
+  for (const front of ["hud", "main", "riwaq"])
+    assert.equal(mayAskNow({ front }), true, front);
+  for (const front of ["mpv", "other", "none"])
+    assert.equal(mayAskNow({ front }), false, front);
+  for (const front of ["hud", "main", "riwaq", "mpv"])
+    assert.equal(mayAskNow({ front, covered: true }), false, front);
 });
 
 test("applyHudOrder: steps in order, MPV's window is never a target, and a missing window is no error", () => {

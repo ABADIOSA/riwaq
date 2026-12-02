@@ -12,6 +12,7 @@ import {
   RECOVER_LOAD_MS,
   RELOAD_DELAY_MS,
   TERMINATE_MS,
+  mayAskNow,
 } from "../core/window-life.mjs";
 import { wirePageRecovery } from "../electron/page-recovery.mjs";
 
@@ -480,6 +481,62 @@ test("minimised behind another program, nothing is asked until Riwaq is in front
   u.win.emit("focus");
   await flush();
   assert.equal(u.dialog.shown.length, 0);
+});
+
+test("a question waits while MPV's own true-HDR window covers the screen, and is asked once that viewing ends (round 4)", async () => {
+  // Codex's final review: the reload question opened beneath MPV's on-top
+  // window (dialog 48, MPV 11 in the order) while MPV held the foreground.
+  // main asks mayAskNow with Win32's foreground and whether MPV's own
+  // window covers the screen; the end of a viewing calls foreground().
+  let front = "hud";
+  let covered = true;
+  const s = setup({ foreground: () => mayAskNow({ front, covered }) });
+  s.contents.emit("unresponsive");
+  await s.time.advance(120000);
+  assert.equal(s.dialog.shown.length, 0, "not under MPV's window");
+  // MPV holds the front: Riwaq could not bring a question forward anyway.
+  front = "mpv";
+  s.win.emit("focus");
+  await flush();
+  assert.equal(s.dialog.shown.length, 0);
+  // The viewing ends: MPV's window is gone and Riwaq's window has the front.
+  covered = false;
+  front = "main";
+  s.recovery.foreground();
+  await flush();
+  assert.equal(s.dialog.shown.length, 1, "asked once nothing covers it");
+  // "Wait" closes it; the page still hangs, and nothing loops or reloads.
+  s.dialog.shown[0].answer(0);
+  await flush();
+  assert.equal(s.contents.reloads, 0);
+  // Another program in front is never interrupted by the question.
+  const t = setup({ foreground: () => mayAskNow({ front: "other" }) });
+  t.contents.emit("unresponsive");
+  await t.time.advance(120000);
+  t.recovery.foreground();
+  await flush();
+  assert.equal(t.dialog.shown.length, 0);
+});
+
+test("main asks with Win32's foreground and MPV's covering window, and re-asks at the end of a viewing", () => {
+  const main = readFileSync(
+    fileURLToPath(new URL("../electron/main.mjs", import.meta.url)),
+    "utf8",
+  );
+  assert.match(main, /foreground: recoveryMayAsk,/);
+  const ask = main.slice(
+    main.indexOf("function recoveryMayAsk("),
+    main.indexOf("function separateHudRect("),
+  );
+  assert.match(
+    ask,
+    /const covered = separateCovers\(\);\n\s+return mayAskNow\(\{ front: hudFront\(covered\), covered: !!covered \}\);/,
+  );
+  assert.doesNotMatch(
+    main,
+    /foreground: \(\) => !!BrowserWindow\.getFocusedWindow\(\)/,
+  );
+  assert.match(main, /if \(ended\) pageRecovery\?\.foreground\(\);/);
 });
 
 test("recovery touches only the page: no focus, no raise, nothing of the viewing or the data", async () => {

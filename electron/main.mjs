@@ -171,6 +171,7 @@ import {
   SettlePasses,
   frontRole,
   hudPolicy,
+  mayAskNow,
 } from "../core/window-life.mjs";
 
 protocol.registerSchemesAsPrivileged([
@@ -1052,6 +1053,24 @@ function separateNative() {
   } catch {
     return null;
   }
+}
+/**
+ * MPV's own true-HDR window while it covers the screen (shown, not
+ * minimised), or null: a question about the main page waits (mayAskNow).
+ */
+function separateCovers() {
+  if (!player?.state.active || !player.state.separate) return null;
+  const native = separateNative();
+  return native?.visible && !native.minimized ? native : null;
+}
+/**
+ * Whether a question about the main page may open now: only while Riwaq's
+ * own window (or a dialog of its own) is in front and MPV's on-top window
+ * does not cover the screen (core/window-life.mjs mayAskNow).
+ */
+function recoveryMayAsk() {
+  const covered = separateCovers();
+  return mayAskNow({ front: hudFront(covered), covered: !!covered });
 }
 /** MPV's own true-HDR window, in DIPs for the HUD, or null. */
 function separateHudRect(native = separateNative()) {
@@ -3518,7 +3537,10 @@ app
         window,
         dialog,
         t,
-        foreground: () => !!BrowserWindow.getFocusedWindow(),
+        // Win32's foreground, not Electron's flags, and never while MPV's
+        // own on-top window covers the screen (core/window-life.mjs
+        // mayAskNow): the question would open beneath it.
+        foreground: recoveryMayAsk,
         log: (kind, data) => lifeLog.add(kind, data),
         logError,
         relaunch: () => {
@@ -3583,6 +3605,9 @@ app
             lifeLog.add("hud-retired");
             closeHud();
           }
+          // A question about the main page waited while MPV's own window
+          // covered the screen (mayAskNow): it may be asked now.
+          if (ended) pageRecovery?.foreground();
           updatePresence();
           client.integrations.observePlayback(s);
           // At shutdown MPV exits after the window is gone: everything above

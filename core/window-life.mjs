@@ -374,6 +374,19 @@ export function hudPolicy({
 }
 
 /**
+ * Whether a question about the main page (PageRecovery) may be asked now:
+ * Riwaq's own process holds the foreground (Win32, not Electron's flags:
+ * Codex's native run had the question asked while MPV held it, and it
+ * opened under MPV's window), and no true-HDR window of MPV's covers the
+ * screen. MPV's window stays on top (`--ontop`), so a question asked during
+ * such a viewing would open beneath it; it waits until the viewing ends,
+ * MPV's window is minimised, or Riwaq comes to the front again.
+ */
+export function mayAskNow({ front = "none", covered = false } = {}) {
+  return !covered && ["hud", "main", "riwaq"].includes(front);
+}
+
+/**
  * What main asked of the HUD, apart from what Windows did to it.
  *
  * - `showing(true|false)`: main showed it, or decided it must be hidden.
