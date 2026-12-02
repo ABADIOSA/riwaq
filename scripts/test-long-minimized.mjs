@@ -428,15 +428,22 @@ try {
 } catch (error) {
   result.error = error.message;
 } finally {
-  // Every close from here on is the harness's own.
-  result.process.harnessClosed = true;
-  record();
   other?.close();
   fixture?.server.close();
-  const main = topWindowsOf(child.pid).main;
-  if (main !== "0") postSysCommand(main, 0xf060); // SC_CLOSE
+  // An external exit may be visible to the liveness check before Node
+  // emits the child's exit event. Attribute only a close we actually send.
+  if (alive()) {
+    const main = topWindowsOf(child.pid).main;
+    if (main !== "0" && postSysCommand(main, 0xf060)) {
+      result.process.harnessClosed = true;
+      event("harness requested close");
+    }
+  }
   for (let i = 0; i < 60 && alive(); i++) await delay(250);
-  if (alive()) child.kill();
+  if (alive() && child.kill()) {
+    result.process.harnessClosed = true;
+    event("harness terminated its process");
+  }
   record();
   console.log(
     `${result.pass ? "PASS" : "FAIL"} ${mode}: held ${Math.round((result.heldMs || 0) / 1000)} s` +
