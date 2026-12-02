@@ -1,5 +1,76 @@
 # Verification — Riwaq
 
+## 2026-12-02 — 0.58.0 Beta, remediation round 4 after Codex's final review (Claude): one HUD lifecycle policy; Linux, real Electron on Linux and Chromium green; Windows gates not run (GO for independent review only, NO-GO for release)
+
+[PR #164](https://github.com/ABADIOSA/riwaq/pull/164), `claude/inspiring-edison-cyfo7h`, built on `917cb89e8a8dd61bdd230dae1b8cc68f6ded26d1` (tree `6d86e07b42c206d52ad6f4ba46214dc7e00197ed`), which matched the brief. Codex's tested candidate `cefea4d7205446754326ff67634c65ad9624ee46` (tree `5e2d8310096e8821a548e023ff4461328e81e3dd`) and corrections `32cb3c74be9fb21a42df3a4a3fae000514a1d7f3` are ancestors. The final implementation commit is `7bd8d5e20a2334247b2c3e78618b78fcbce32d6d` (tree `4ec0d403fa2e07063f9f01d3c94be65082f8df1e`). The commit above it adds only this record, the living-doc updates (CLAUDE.md, docs/ISSUE-162-MINIMIZE-FREEZE.md), the Arabic [result](docs/Riwaq-v0.58.0-Claude-Remediation-Round4-Result-AR.md) and [handoff](docs/Riwaq-v0.58.0-Codex-Round4-Verification-Handoff-AR.md), and `docs/release-0.58/round4/`.
+
+- **Commits.**
+  - `c6162d1` reproduces both findings with the round-3 rule in a model, adds `scripts/test-hang-signals-native.mjs` and corrects the header of `test-mpv-hang-f8.mjs`.
+  - `2ff7951` adds `frontRole`/`hudPolicy` in `core/window-life.mjs`, with the foreground read from Win32.
+  - `860db83` adds `mayAskNow` for page-recovery questions.
+  - `45b5b49` adds `tests/hud-lifecycle.test.mjs`.
+  - `7bd8d5e` adds diagnostics and the native steps R1, R2 and D1–D3, Windows' own window events in the long-run harness, and its end classification.
+  - Each commit passed `npm test` on its own.
+- **Unchanged paths.** `git diff cefea4d..7bd8d5e` is empty for:
+  - `src/`, `assets/`, `package.json`, `package-lock.json` (`ws@8.23.0`, `cross-spawn@7.1.2`);
+  - `electron/player.mjs`, `electron/page-recovery.mjs`;
+  - `scripts/fixtures/recovery-app`, `scripts/test-minimize-restore.mjs`, `scripts/test-player-hud.mjs`;
+  - `web/`, `server/`, and the store and profile files.
+
+  `PageRecovery`, `MpvHangProbe`, `HudKeeper`, `SettlePasses`, `RestoreProbe`, `HudHealth` and `LifeLog` are textually identical.
+- **Environment.** Linux container, Node 24.22.3 (official tarball, SHA-256 checked), npm 11.19.1, Electron 44.9.3 (Linux build) under Xvfb, Playwright's Chromium. No Windows, DPAPI, MPV, GPU or HDR.
+- **Finding A** (the separate HUD took the Win32 hit over a foreground independent program). The round-3 rule raised the HUD (`moveTop`) whenever Electron's own focus record (`isFocused`) said Riwaq or the HUD was in front. The HUD was also kept visible over MPV while another program was in front. With a lagging focus record, the model reproduces Codex's measured order: HUD over the program, press hits the HUD. That lag is the likely, unmeasured mechanism.
+
+  Now the HUD reads the foreground from Win32 (`GetForegroundWindow` + `GetWindowThreadProcessId`, read-only). Over MPV's window it is withdrawn (hidden, then not topmost; `reason: "other-front"`) while another program is in front. A hidden window is never hit-tested. MPV's own controller stands in, and the HUD returns when Riwaq or MPV is in front again.
+- **Finding B** (the separate HUD did not return after its page reloaded). The round-3 rule left a loading HUD as it was, then hid it before its first heartbeat. Hiding the active window let Windows activate another window. With another program in front, the hidden HUD was never shown again.
+
+  Now a loading or silent HUD is withdrawn through one path. When the HUD itself held the foreground, that path first hands it to Riwaq's main window (`window.focus()` within the process), so the HUD comes back by itself at its first heartbeat, focused. Nothing in the harness shows or raises it. Events of a replaced HUD window are ignored (`current()`). Closing the window and `before-quit` withdraw it for good (`hudClosing`).
+- **Questions.** Page-recovery questions are asked only when Win32 says Riwaq's process is in front and no separate MPV window covers the screen (`mayAskNow`). A deferred question is asked when the viewing ends (`pageRecovery.foreground()`). Nothing is raised or focused to show one.
+- **MPV hang probe.** Unchanged and diagnostic only. `IsHungAppWindow` treats a thread suspended inside its message wait as waiting for input. That is why Codex's suspended MPV gave zero positive samples while WM_NULL timed out. A WM_NULL production probe was rejected: it is a synchronous cross-thread send into a thread that shares Riwaq's input queue. `scripts/test-hang-signals-native.mjs` measures both signals on Windows against a window the script owns. Not run here.
+- **Long runs.** Riwaq never sends `WM_SYSCOMMAND` (no `SC_RESTORE`/`SC_CLOSE` anywhere in `electron`, `core` or `src`), and the harness's own success path does not match the recorded 1.386 s gap. The sender of the traced commands remains unestablished. `scripts/test-long-minimized.mjs` now records:
+  - Windows' own window events for Riwaq's process (an out-of-context WinEvent hook, not an input hook), each with the system idle time;
+  - every harness action before it is sent;
+  - a `classification` of how the run ended.
+
+  Codex's close attribution is unchanged. Not run here.
+- **Results** on Node 24.22.3 against `7bd8d5e`:
+
+  - **Passed:**
+    - `npm ci`. npm 11 held the native modules' install scripts; Electron's downloader was run explicitly afterwards.
+    - `npm test`: 1,543 tests, 1,542 pass, 0 fail, 1 skip. The skip is the Windows file-sharing-flag case.
+    - `npm run check`, `npm run build`, `npm run build:web`.
+    - The HUD/recovery model files: 72/72 on `7bd8d5e`.
+    - The round-3 reproduction at `c6162d1`: 2/2, which confirms both findings under the old rule.
+    - All 14 Chromium suites:
+      - `test-ui-chapters`: 23/23
+      - `test-hud-keys`: OK
+      - `test-ui-feedback`: 26/26
+      - `test-ui-brand-glass`: 28/28
+      - `test-ui-browse`: 39/39
+      - `test-ui-beta`: 20/20
+      - `test-ui-nav-top`: 54/54
+      - `test-web`: passed
+      - `test-ui-overhaul`: 17/17
+      - `test-ui-review155`: 20/20
+      - `test-ui-review155-round2`: 16/16
+      - `test-web-durability`: 35 PASS
+      - `test-downloads-quality`: 46 PASS, after a rerun on the same Node 24 with `RIWAQ_PLAYWRIGHT` set. The first run could not find Playwright under the downloaded Node's global folder and ran no test.
+      - `test-smoke-ui`: 8 stages
+    - `scripts/test-page-recovery-native.mjs` under Xvfb: 8/8 required PASS; `native-hang-dialog` N/A on Linux. Its source fingerprints match `7bd8d5e`. Linux evidence, not Windows acceptance.
+  - **Unchanged:** `npm audit --omit=dev`: 4 high, all the same inherited `ip` chain, 0 critical; `--force` not applied.
+  - **No change:** the working tree was clean before and after the matrix.
+  - **Evidence:** `docs/release-0.58/round4/` holds the step summary, the audit report, the model and reproduction test lists, and `recovery-native-candidate-linux.json`.
+
+- **Not run here (Environment-blocked: no Windows):**
+  - `scripts/test-hud-order-native.mjs`, both layouts, with the round-4 steps R1, R2 and D1–D3 (before on `cefea4d`, after on `7bd8d5e`);
+  - `scripts/test-player-hud.mjs`, `scripts/test-minimize-restore.mjs`;
+  - `scripts/test-page-recovery-native.mjs` on Windows;
+  - `scripts/test-mpv-hang-f8.mjs`, `scripts/test-hang-signals-native.mjs`;
+  - `scripts/test-long-minimized.mjs` (four 1-hour runs, sleep/resume, lock/unlock);
+  - the native smoke, `npm run package`, `scripts/test-packaged.mjs`, `scripts/test-torrserver.mjs`.
+
+  No finding is resolved until Codex's native run.
+
 ## 2026-12-02 — Final independent Windows qualification of 0.58.0 Beta (NO-GO)
 
 [PR #164](https://github.com/ABADIOSA/riwaq/pull/164), `claude/inspiring-edison-cyfo7h`. Reviewed from `2d7363a17a8942d7b4a2eb454f377473b8f7260f` (tree `d839bc0d381dfdf66b16405bbd048bd8325feb7e`), with the previous review in its history. The runtime corrections are `32cb3c74be9fb21a42df3a4a3fae000514a1d7f3` (tree `ca773e98b644fc0b96338ffb38c109e8783d044f`), and the last tested source and fixture commit is `cefea4d7205446754326ff67634c65ad9624ee46` (tree `5e2d8310096e8821a548e023ff4461328e81e3dd`). The final documentation commit is recorded with its confirmed remote commit and tree in the evidence archive. See the [Arabic review](docs/Riwaq-v0.58.0-Codex-Final-Independent-Review-AR.md) and the [round-four handoff](docs/Riwaq-v0.58.0-Claude-Remediation-Round4-AR.md).

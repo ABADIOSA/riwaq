@@ -1,0 +1,381 @@
+{
+  "implementation": "working tree",
+  "sources": {
+    "electron/page-recovery.mjs": "61859bb4ba424955451d5e4342617d36b5aacf17",
+    "core/window-life.mjs": "39d12717437ca8686f27d8423c00c665b48a5a30"
+  },
+  "platform": "linux",
+  "electron": "44.9.3",
+  "exitCode": 0,
+  "scenarios": [
+    {
+      "name": "explicit-recovery",
+      "restored": true,
+      "startedAfterExit": true,
+      "interaction": {
+        "answered": true,
+        "inputClick": true
+      },
+      "state": {
+        "crashed": false,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "pass": true,
+      "events": [
+        {
+          "t": 42,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 42,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 46,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 46,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 299,
+          "event": "electron:did-start-loading"
+        },
+        {
+          "t": 328,
+          "event": "log:renderer-restored",
+          "ms": 286
+        },
+        {
+          "t": 328,
+          "event": "electron:did-finish-load"
+        },
+        {
+          "t": 328,
+          "event": "electron:did-stop-loading"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "busy-renderer-recovery",
+      "entered": true,
+      "blocked": true,
+      "restored": true,
+      "interaction": {
+        "answered": true,
+        "inputClick": true
+      },
+      "state": {
+        "crashed": false,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "pass": true,
+      "events": [
+        {
+          "t": 29,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 1081,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 1087,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 1087,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 1340,
+          "event": "electron:did-start-loading"
+        },
+        {
+          "t": 1370,
+          "event": "log:renderer-restored",
+          "ms": 289
+        },
+        {
+          "t": 1371,
+          "event": "electron:did-finish-load"
+        },
+        {
+          "t": 1371,
+          "event": "electron:did-stop-loading"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "native-hang-dialog",
+      "entered": true,
+      "unresponsive": false,
+      "asked": [],
+      "status": "not-produced",
+      "pass": null,
+      "events": [
+        {
+          "t": 34,
+          "event": "electron:did-stop-loading"
+        }
+      ]
+    },
+    {
+      "name": "already-crashed",
+      "restored": true,
+      "interaction": {
+        "answered": true,
+        "inputClick": true
+      },
+      "state": {
+        "crashed": false,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "pass": true,
+      "events": [
+        {
+          "t": 36,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 36,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 41,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 41,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 295,
+          "event": "electron:did-start-loading"
+        },
+        {
+          "t": 325,
+          "event": "log:renderer-restored",
+          "ms": 289
+        },
+        {
+          "t": 325,
+          "event": "electron:did-finish-load"
+        },
+        {
+          "t": 325,
+          "event": "electron:did-stop-loading"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "ordinary-crash",
+      "restored": true,
+      "interaction": {
+        "answered": true,
+        "inputClick": true
+      },
+      "state": {
+        "crashed": false,
+        "loading": false,
+        "budget": 1,
+        "op": null
+      },
+      "pass": true,
+      "events": [
+        {
+          "t": 38,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 42,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 42,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 293,
+          "event": "log:renderer-reload",
+          "reason": "crash"
+        },
+        {
+          "t": 297,
+          "event": "electron:did-start-loading"
+        },
+        {
+          "t": 324,
+          "event": "electron:did-finish-load"
+        },
+        {
+          "t": 324,
+          "event": "electron:did-stop-loading"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "shutdown-terminating",
+      "state": {
+        "crashed": true,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "started": false,
+      "pass": true,
+      "events": [
+        {
+          "t": 31,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 31,
+          "event": "log:renderer-recovery-cancelled",
+          "reason": "cancelled"
+        },
+        {
+          "t": 31,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 35,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 35,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "shutdown-before-reload",
+      "state": {
+        "crashed": true,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "started": false,
+      "pass": true,
+      "events": [
+        {
+          "t": 32,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 32,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 36,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 36,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 82,
+          "event": "log:renderer-recovery-cancelled",
+          "reason": "cancelled"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "target-replaced",
+      "state": {
+        "crashed": true,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "started": false,
+      "pass": true,
+      "events": [
+        {
+          "t": 26,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 26,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 30,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 30,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 77,
+          "event": "log:renderer-recovery-cancelled",
+          "reason": "cancelled"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "window-destroyed",
+      "state": {
+        "crashed": null,
+        "loading": null,
+        "budget": 0,
+        "op": null
+      },
+      "pass": true,
+      "events": [
+        {
+          "t": 26,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 26,
+          "event": "log:renderer-recovery-cancelled",
+          "reason": "cancelled"
+        },
+        {
+          "t": 27,
+          "event": "electron:did-stop-loading"
+        }
+      ],
+      "asked": []
+    }
+  ]
+}

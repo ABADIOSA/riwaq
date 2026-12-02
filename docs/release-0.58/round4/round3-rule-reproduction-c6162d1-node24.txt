@@ -1,0 +1,10 @@
+✔ finding A: the round-3 rule raises the HUD over a topmost program when Electron's focus record lags (0.90029ms)
+✔ finding B: after its page reloads the round-3 separate HUD loses the front and never comes back (0.262233ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 52.336748
