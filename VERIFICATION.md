@@ -11,7 +11,7 @@
 - **profile.bin EPERM**: no defect established; `save()` writes ciphertext to `.tmp` and renames synchronously; a refused rename keeps the last file and undoes the commit. Storage unchanged.
 - Results:
   - `npm ci` passed. `npm test`: **1522 tests, 1521 pass, 1 skip, 0 fail**. `npm run check`, `npm run build`, `npm run build:web` passed.
-  - Chromium: `test-ui-chapters` 23/23, `test-hud-keys` OK; the other twelve suites are still running and are recorded in the next commit.
+  - Chromium: all 14 on the candidate's build: `test-ui-chapters` 23/23, `test-hud-keys` OK, `test-ui-feedback` 26/26, `test-ui-brand-glass` 28/28, `test-ui-browse` 39/39, `test-ui-beta` 20/20, `test-ui-nav-top` 54/54, `test-web` passed, `test-ui-overhaul` 17/17, `test-ui-review155` 20/20, `test-ui-review155-round2` 16/16, `test-web-durability` 35/35, `test-downloads-quality` 46/46 (with `RIWAQ_PLAYWRIGHT`), `test-smoke-ui` 8/8.
 - **Not run (Windows needed):** `test-page-recovery-native.mjs` on Windows, `test-hud-order-native.mjs`, `test-mpv-hang-f8.mjs`, `test-long-minimized.mjs`, `test-minimize-restore.mjs`, `test-player-hud.mjs`, the native `RIWAQ_SMOKE`, `npm run package`, `test-packaged.mjs`, NSIS extraction, sleep and lock.
 - Nothing merged, tagged, released or deployed; Cloudflare and D1 untouched; no issue closed.
 

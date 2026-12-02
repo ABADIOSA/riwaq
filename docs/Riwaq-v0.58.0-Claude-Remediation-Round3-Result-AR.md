@@ -86,7 +86,7 @@
 | `tests/page-recovery.test.mjs` | 37/37 (20 فشلًا على `e69c6fa`) |
 | `tests/hud-order.test.mjs` | 15/15 (التموضع المراجَع يفشل في 5 مجموعات في النموذج نفسه) |
 | `scripts/test-page-recovery-native.mjs`، Electron 44.9.3 على Linux/Xvfb | المرشّح 8/8 مطلوبة؛ `e69c6fa` يفشل في 3؛ `native-hang-dialog` لم يُنتَج |
-| Chromium | `test-ui-chapters` 23/23 و`test-hud-keys` نجح؛ بقية السلاسل الاثنتي عشرة قيد التشغيل وتُحدَّث نتائجها في الالتزام التالي |
+| Chromium | `test-ui-chapters` 23/23، `test-hud-keys` نجح، `test-ui-feedback` 26/26، `test-ui-brand-glass` 28/28، `test-ui-browse` 39/39، `test-ui-beta` 20/20، `test-ui-nav-top` 54/54، `test-web` نجح، `test-ui-overhaul` 17/17، `test-ui-review155` 20/20، `test-ui-review155-round2` 16/16، `test-web-durability` 35/35، `test-downloads-quality` 46/46، `test-smoke-ui` 8/8 (كلها على بناء المرشّح) |
 | أدوات Windows (`test-page-recovery-native` على Windows، `test-hud-order-native`، `test-mpv-hang-f8`، `test-long-minimized`، `test-minimize-restore`، `test-player-hud`، الدخان الأصلي، `npm run package`، `test-packaged`، NSIS) | لم تُشغّل: بيئة Windows غير متاحة |
 | النوم والقفل | لم تُشغّل عمدًا: تتطلب Windows معزولًا ومفوَّضًا |
 
