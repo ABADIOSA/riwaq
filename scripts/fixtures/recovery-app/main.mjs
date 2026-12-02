@@ -141,11 +141,22 @@ async function interact(c) {
   return { answered: true, inputClick: clicked };
 }
 
-/** A blocked main thread in the page, ended by itself after `ms`. */
-const block = (c, ms) =>
-  c.executeJavaScript(
-    `setTimeout(() => { const end = performance.now() + ${ms}; while (performance.now() < end) {} }, 30); true`,
-  );
+/** A blocked main thread that reports entry before it stops answering. */
+async function block(c, ms) {
+  let entered = false;
+  const marker = (event) => {
+    if (event.message === "riwaq-fixture-busy") entered = true;
+  };
+  c.on("console-message", marker);
+  try {
+    await c.executeJavaScript(
+      `setTimeout(() => { console.log("riwaq-fixture-busy"); const end = performance.now() + ${ms}; while (performance.now() < end) {} }, 30); true`,
+    );
+    return await until(() => entered, 8000);
+  } finally {
+    c.off("console-message", marker);
+  }
+}
 
 /** The renderer came back: an exit, then a new load, finished and alive. */
 async function restored(s, { exitBefore = true } = {}) {
@@ -178,9 +189,9 @@ const scenarios = {
   },
   // The same, while the page's main thread is really blocked.
   async "busy-renderer-recovery"(s, out) {
-    await block(s.c, 20000);
-    await sleep(300);
+    out.entered = await block(s.c, 20000);
     out.blocked =
+      out.entered &&
       (await within(s.c.executeJavaScript("1"), 1000)) === "timeout";
     s.recovery.reloadNow(s.recovery.target, "hang");
     out.restored = await restored(s);
@@ -198,8 +209,7 @@ const scenarios = {
   async "native-hang-dialog"(s, out) {
     s.recovery.hangWatch.askAfter = 500;
     s.recovery.stepMs = 100;
-    await block(s.c, 25000);
-    await sleep(300);
+    out.entered = await block(s.c, 25000);
     const start = Date.now();
     while (!s.asked.length && Date.now() - start < 15000) {
       s.c.sendInputEvent({

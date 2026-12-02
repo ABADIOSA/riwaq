@@ -9,7 +9,15 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { execFileSync, execSync, spawn } from "node:child_process";
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+  rmdirSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import koffi from "koffi";
 
@@ -210,23 +218,55 @@ export async function startViewing(call, { separate, hud = true }) {
   );
 }
 
-/** MPV processes started by `parent` (Riwaq's main process), by CIM. */
+/** MPV processes started by `parent` (Riwaq's main process). */
 export function mpvPids(parent) {
-  const out = execFileSync(
-    "powershell.exe",
-    [
-      "-NoProfile",
-      "-Command",
-      `Get-CimInstance Win32_Process -Filter "Name='mpv.exe'" | Where-Object ParentProcessId -eq ${Number(parent)} | ForEach-Object ProcessId`,
-    ],
-    { encoding: "utf8", windowsHide: true, timeout: 20000 },
-  );
-  return out.split(/\s+/).filter(Boolean).map(Number);
+  const snapshot = processSnapshot(2, 0);
+  if (!snapshot || snapshot === 0xffffffffffffffffn)
+    throw new Error("Windows could not enumerate the owned processes");
+  try {
+    const match = [];
+    const entry = { size: koffi.sizeof(ProcessEntry) };
+    for (
+      let valid = firstProcess(snapshot, entry);
+      valid;
+      valid = nextProcess(snapshot, entry)
+    ) {
+      if (entry.parent === parent) {
+        const name = String.fromCharCode(...entry.name).split("\0", 1)[0];
+        if (name.toLowerCase() === "mpv.exe") match.push(entry.pid);
+      }
+    }
+    return match;
+  } finally {
+    closeSnapshot(snapshot);
+  }
 }
 
 // --- Win32, read only (plus input the tests send themselves) -------------
 const user32 = koffi.load("user32.dll");
 const kernel32 = koffi.load("kernel32.dll");
+const ProcessEntry = koffi.struct("R3ProcessEntry", {
+  size: "uint32",
+  usage: "uint32",
+  pid: "uint32",
+  heap: "uintptr_t",
+  module: "uint32",
+  threads: "uint32",
+  parent: "uint32",
+  priority: "int32",
+  flags: "uint32",
+  name: koffi.array("uint16", 260),
+});
+const processSnapshot = kernel32.func(
+  "void * __stdcall CreateToolhelp32Snapshot(uint32 flags, uint32 pid)",
+);
+const firstProcess = kernel32.func(
+  "bool __stdcall Process32FirstW(void *h, _Inout_ R3ProcessEntry *entry)",
+);
+const nextProcess = kernel32.func(
+  "bool __stdcall Process32NextW(void *h, _Inout_ R3ProcessEntry *entry)",
+);
+const closeSnapshot = kernel32.func("bool __stdcall CloseHandle(void *h)");
 user32.func("void * __stdcall SetThreadDpiAwarenessContext(intptr_t c)")(-4);
 const Point = koffi.struct("R3Point", { x: "long", y: "long" });
 const Rect = koffi.struct("R3Rect", {
@@ -244,6 +284,10 @@ const exStyle = user32.func("long __stdcall GetWindowLongW(void *h, int i)");
 const visibleApi = user32.func("bool __stdcall IsWindowVisible(void *h)");
 const iconicApi = user32.func("bool __stdcall IsIconic(void *h)");
 const isWindowApi = user32.func("bool __stdcall IsWindow(void *h)");
+const hungApi = user32.func("bool __stdcall IsHungAppWindow(void *h)");
+const sendMessageTimed = user32.func(
+  "intptr_t __stdcall SendMessageTimeoutW(void *h, uint32 m, uintptr_t w, intptr_t l, uint32 flags, uint32 ms, void *out)",
+);
 const rectApi = user32.func(
   "bool __stdcall GetWindowRect(void *h, _Out_ R3Rect *r)",
 );
@@ -304,6 +348,12 @@ export const foreground = () => handleOf(foregroundApi());
 export const isIconic = (h) => !!iconicApi(H(h));
 export const isVisible = (h) => !!visibleApi(H(h));
 export const isWindow = (h) => !!isWindowApi(H(h));
+export const isHungWindow = (h) => !!hungApi(H(h));
+export function ownedWindowAnswers(h, pid) {
+  if (!isWindow(h) || pidOf(h) !== pid) return null;
+  // WM_NULL, with abort-on-hung and error-on-exit, to this exact owned HWND.
+  return !!sendMessageTimed(H(h), 0, 0, 0, 0x22, 100, null);
+}
 export const topmost = (h) => (exStyle(H(h), -20) & 0x8) !== 0;
 export function windowRect(h) {
   const r = {};
@@ -342,20 +392,21 @@ const mouse = (flags) => {
 };
 /** A real click at a physical point, only after hit-testing `expect`. */
 export async function clickAt(p, expect) {
+  assert.ok(expect && expect !== "0", "the expected HWND is required");
   cursorApi(p.x + 3, p.y);
   await delay(30);
   cursorApi(p.x, p.y);
   await delay(120);
   const hit = rootAt(p);
-  if (expect !== undefined && hit !== String(expect))
-    return { sent: false, hit };
+  if (hit !== String(expect)) return { sent: false, hit };
   mouse(2);
   await delay(70);
   mouse(4);
   await delay(200);
   return { sent: true, hit };
 }
-export async function keyPress(vk, holdMs = 60) {
+export async function keyPress(vk, expectedWindow, holdMs = 60) {
+  if (!expectedWindow || foreground() !== expectedWindow) return false;
   const input = Buffer.alloc(40);
   input.writeUInt32LE(1, 0);
   input.writeUInt16LE(vk, 8);
@@ -364,6 +415,7 @@ export async function keyPress(vk, holdMs = 60) {
   await delay(holdMs);
   input.writeUInt32LE(2, 12);
   assert.equal(sendApi(1, input, input.length), 1);
+  return true;
 }
 /** A control's centre on screen (physical pixels) in a Riwaq page. */
 export async function screenPoint(app, page, locator) {
@@ -392,6 +444,8 @@ export async function screenPoint(app, page, locator) {
  * `topmost` lets it stand over MPV's on-top window, as Codex's did.
  */
 export async function foreignApp({ x, y, width, height, topmost }) {
+  const controlDir = mkdtempSync(join(tmpdir(), "riwaq-foreground-"));
+  const control = join(controlDir, "topmost");
   const script = `
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -411,13 +465,33 @@ $b.Dock = 'Fill'
 $script:n = 0
 $b.Add_Click({ $script:n++; [Console]::Out.WriteLine("CLICK $script:n"); [Console]::Out.Flush() })
 $f.Controls.Add($b); $f.Controls.Add($strip)
-$f.Add_Shown({ [Console]::Out.WriteLine("READY " + $f.Handle.ToInt64() + " " + $b.Handle.ToInt64()); [Console]::Out.Flush() })
+$f.Add_Shown({ [Console]::Out.WriteLine("READY " + $f.Handle.ToInt64() + " " + $b.Handle.ToInt64() + " " + $strip.Handle.ToInt64()); [Console]::Out.Flush() })
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 80
+$script:lastMode = ""
+$timer.Add_Tick({
+  if (Test-Path -LiteralPath $env:RIWAQ_FOREIGN_CONTROL) {
+    try {
+      $mode = [System.IO.File]::ReadAllText($env:RIWAQ_FOREIGN_CONTROL)
+      if ($mode -ne $script:lastMode -and ($mode -eq "on" -or $mode -eq "off")) {
+        $script:lastMode = $mode
+        $f.TopMost = ($mode -eq "on")
+        if ($mode -eq "on") { $f.BringToFront() }
+      }
+    } catch {}
+  }
+})
+$timer.Start()
 [System.Windows.Forms.Application]::Run($f)
 `;
   const child = spawn(
     "powershell.exe",
     ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script],
-    { stdio: ["ignore", "pipe", "pipe"], windowsHide: false },
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: false,
+      env: { ...process.env, RIWAQ_FOREIGN_CONTROL: control },
+    },
   );
   const state = { clicks: 0, hwnd: null, button: null, child };
   let buffer = "";
@@ -426,20 +500,35 @@ $f.Add_Shown({ [Console]::Out.WriteLine("READY " + $f.Handle.ToInt64() + " " + $
     for (let i; (i = buffer.indexOf("\n")) >= 0;) {
       const line = buffer.slice(0, i).trim();
       buffer = buffer.slice(i + 1);
-      const ready = /^READY (\d+) (\d+)/.exec(line);
-      if (ready) [state.hwnd, state.button] = [ready[1], ready[2]];
+      const ready = /^READY (\d+) (\d+) (\d+)/.exec(line);
+      if (ready) [, state.hwnd, state.button, state.activation] = ready;
       const click = /^CLICK (\d+)/.exec(line);
       if (click) state.clicks = Number(click[1]);
     }
   });
-  await until(() => state.hwnd, "the independent program opened", 20000);
-  state.handle = BigInt(state.hwnd);
-  state.strip = { x: x + Math.round(width / 2), y: y + 45 };
-  state.press = {
-    x: x + Math.round(width / 2),
-    y: y + Math.round(height / 2) + 30,
+  state.close = () => {
+    child.kill();
+    rmSync(control, { force: true });
+    rmdirSync(controlDir);
   };
-  state.close = () => child.kill();
+  try {
+    await until(() => state.hwnd, "the independent program opened", 20000);
+  } catch (error) {
+    state.close();
+    throw error;
+  }
+  state.handle = BigInt(state.hwnd);
+  const centre = (handle) => {
+    const r = windowRect(handle);
+    return {
+      x: r.x + Math.round(r.width / 2),
+      y: r.y + Math.round(r.height / 2),
+    };
+  };
+  state.strip = centre(state.activation);
+  state.press = centre(state.button);
+  state.setTopmost = (enabled) =>
+    writeFileSync(control, enabled ? "on" : "off");
   return state;
 }
 
@@ -447,6 +536,23 @@ const enumProc = koffi.proto("bool __stdcall R3EnumProc(void *h, intptr_t l)");
 const enumWindows = user32.func(
   "bool __stdcall EnumWindows(R3EnumProc *cb, intptr_t l)",
 );
+const enumChildren = user32.func(
+  "bool __stdcall EnumChildWindows(void *parent, R3EnumProc *cb, intptr_t l)",
+);
+export function mpvNativeWindow(pid, parent) {
+  if (!parent) return handleOf(mpvTopWindow(pid));
+  let found = "0";
+  enumChildren(
+    H(parent),
+    (h) => {
+      if (pidOf(h) !== pid || !isVisible(h)) return true;
+      found = handleOf(h);
+      return false;
+    },
+    0,
+  );
+  return found;
+}
 const titleLength = user32.func("int __stdcall GetWindowTextLengthW(void *h)");
 const toScreen = user32.func(
   "bool __stdcall ClientToScreen(void *h, _Inout_ R3Point *p)",

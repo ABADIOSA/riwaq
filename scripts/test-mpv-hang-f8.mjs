@@ -6,9 +6,8 @@
 // (NtSuspendProcess on a process it verified is Riwaq's MPV child), so its
 // window stops pumping messages; IsHungAppWindow reports it after about five
 // seconds and Riwaq's probe needs three samples two seconds apart. Bounded
-// and always undone: every suspension is resumed in `finally`, by a 40 s
-// watchdog, on exit and on Ctrl+C. Nothing else is suspended or killed by
-// the test.
+// by a separate 40 s watchdog holding the validated process handle. It also
+// releases MPV on a cleanup request or test disconnection.
 //
 // Per layout it records: the hang notice (the probe's three fresh samples),
 // whether Riwaq's main process and the HUD's renderer still answer, whether
@@ -21,20 +20,25 @@
 // Build first. Needs Playwright.
 //   node scripts/test-mpv-hang-f8.mjs
 //   F8_ONLY=embedded node scripts/test-mpv-hang-f8.mjs
+import { fork } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import koffi from "koffi";
+import { fileURLToPath } from "node:url";
 import {
   addonServer,
   clickAt,
   delay,
   foreground,
   hudPage,
+  isHungWindow,
   keyPress,
   launchRiwaq,
   loadPlaywright,
   mediaFixture,
+  mpvNativeWindow,
   mpvPids,
+  ownedWindowAnswers,
+  pidOf,
   screenPoint,
   startViewing,
   until,
@@ -43,42 +47,36 @@ import {
 
 const output = resolve(".cache/mpv-hang-f8");
 mkdirSync(output, { recursive: true });
-const kernel32 = koffi.load("kernel32.dll");
-const ntdll = koffi.load("ntdll.dll");
-const openProcess = kernel32.func(
-  "void * __stdcall OpenProcess(uint32 access, bool inherit, uint32 pid)",
-);
-const closeHandle = kernel32.func("bool __stdcall CloseHandle(void *h)");
-const ntSuspend = ntdll.func("int32 __stdcall NtSuspendProcess(void *h)");
-const ntResume = ntdll.func("int32 __stdcall NtResumeProcess(void *h)");
-const PROCESS_SUSPEND_RESUME = 0x0800;
-
-// Every suspension this test made, undone exactly once.
-const held = new Map();
-function suspendPid(pid) {
-  const h = openProcess(PROCESS_SUSPEND_RESUME, false, pid);
-  if (!h) throw new Error(`cannot open MPV ${pid}`);
-  const status = ntSuspend(h);
-  if (status !== 0) {
-    closeHandle(h);
-    throw new Error(`NtSuspendProcess ${status}`);
-  }
-  held.set(pid, h);
+function suspension({ electronPid, mpv, mpvWindow, main, separate }) {
+  const guard = fork(
+    fileURLToPath(new URL("./fixtures/mpv-suspension.mjs", import.meta.url)),
+    [electronPid, mpv, mpvWindow, main, !separate].map(String),
+    {
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    },
+  );
+  const state = { start: null, release: null, error: null };
+  guard.on("message", (message) => {
+    if (message.state === "suspended") state.start = message;
+    if (message.state === "released") state.release = message;
+    if (message.state === "error") state.error = message.message;
+  });
+  guard.on("error", (error) => {
+    state.error = error.message;
+  });
+  guard.on("exit", (code) => {
+    if (!state.release && !state.error)
+      state.error = `suspension guard exited without cleanup evidence (${code})`;
+  });
+  return {
+    state,
+    requestRelease() {
+      if (guard.connected) guard.send("resume", () => {});
+    },
+  };
 }
-function resumeAll() {
-  for (const [pid, h] of held) {
-    try {
-      ntResume(h);
-      closeHandle(h);
-    } catch {}
-    held.delete(pid);
-  }
-}
-process.on("exit", resumeAll);
-process.on("SIGINT", () => {
-  resumeAll();
-  process.exit(130);
-});
 
 /** Resolves with the value, or "timeout": main may be blocked by the hang. */
 const within = (promise, ms) =>
@@ -105,7 +103,7 @@ async function layout(separate) {
     playwright,
     join(output, `profile-${label}-${Date.now()}`),
   );
-  let watchdog;
+  let guard;
   try {
     await call("settings", {
       hdrMode: "window",
@@ -127,13 +125,29 @@ async function layout(separate) {
         main.evaluate(() => window.__notices),
         2000,
       );
-    const electronPid = app.process().pid;
+    const playerState = () =>
+      hud
+        .evaluate(() => window.riwaq.call("hudSnapshot"))
+        .then((s) => s.player);
+    if (!(await playerState()).pause)
+      await call("playerCommand", { action: "pause" });
+    await call("playerCommand", { action: "seek", value: 14 });
+    const before = await until(async () => {
+      const state = await playerState();
+      return state.pause && Math.abs(state.position - 14) < 0.6 && state;
+    }, "MPV paused at the test position");
+    out.before = { pause: before.pause, position: before.position };
+    const w = await windowHandles(app);
+    const electronPid = pidOf(w.main);
+    if (electronPid !== (await app.evaluate(() => process.pid)))
+      throw new Error(
+        "the HWND and Electron main process disagree on ownership",
+      );
     const [mpv] = mpvPids(electronPid);
     out.mpvPid = mpv;
     if (!mpv) throw new Error("no MPV child of Riwaq's main process");
     // The keyboard goes to the HUD: a real click on its title, with Windows
     // hit-testing the HUD first.
-    const w = await windowHandles(app);
     const title = await screenPoint(
       app,
       hud,
@@ -146,18 +160,42 @@ async function layout(separate) {
       5000,
     ).catch(() => false);
     out.focusClick = click.sent;
+    if (!click.sent || !out.hudFocused || pidOf(w.hud) !== electronPid)
+      throw new Error("the disposable HUD does not own native keyboard input");
+    const mpvWindow = mpvNativeWindow(mpv, separate ? null : w.main);
+    if (mpvWindow === "0")
+      throw new Error("the disposable MPV has no native window");
+    out.answeredBeforeSuspend = ownedWindowAnswers(mpvWindow, mpv);
+    if (out.answeredBeforeSuspend !== true)
+      throw new Error("the disposable MPV did not answer before suspension");
 
     // --- the hang ---------------------------------------------------------
-    const began = Date.now();
-    suspendPid(mpv);
-    // 20 s for the report, 15 s for F8: the watchdog ends it at 40 s.
-    watchdog = setTimeout(resumeAll, 40000);
+    guard = suspension({ electronPid, mpv, mpvWindow, main: w.main, separate });
+    await until(
+      () => {
+        if (guard.state.error) throw new Error(guard.state.error);
+        return guard.state.start;
+      },
+      "independent MPV suspension guard did not start",
+      26000,
+    );
+    const began = guard.state.start.at;
     out.suspendedAt = 0;
+    out.windowsSamples = [];
     // The probe: three fresh samples of IsHungAppWindow (embedded only).
     const hungText = "نافذة المشغل لا تستجيب";
     const reported = await until(
       async () => {
+        const answers = ownedWindowAnswers(mpvWindow, mpv);
+        if (answers === null || guard.state.release)
+          throw new Error("the suspended window was replaced or released");
+        out.windowsSamples.push({
+          ms: Date.now() - began,
+          answers,
+          hung: isHungWindow(mpvWindow),
+        });
         const list = await notices();
+        await delay(850);
         return (
           Array.isArray(list) && list.find((n) => n.text.includes(hungText))
         );
@@ -167,16 +205,21 @@ async function layout(separate) {
     ).catch(() => null);
     out.hangReported = reported ? reported.at - began : null;
     // Who still answers while MPV is suspended.
-    out.mainAnswers = (await within(call("diagnostics"), 3000)) !== "timeout";
+    out.mainAnswers = !!(await within(call("diagnostics"), 3000))?.controls;
     out.hudAnswers =
       (await within(
         hud.evaluate(() => 1),
         3000,
       )) === 1;
     // F8 on the focused HUD, during the hang.
-    out.foregroundAtF8 = foreground() === w.hud ? "riwaq-hud" : foreground();
+    out.foregroundAtF8 = foreground() === w.hud ? "riwaq-hud" : "other";
+    out.originalProcessBeforeF8 = mpvPids(electronPid).includes(mpv);
+    if (guard.state.release || !out.originalProcessBeforeF8)
+      throw new Error("the owned MPV was no longer suspended when F8 was due");
     const pressed = Date.now();
-    await keyPress(0x77); // VK_F8
+    out.pressedAt = pressed - began;
+    out.f8Sent = await keyPress(0x77, w.hud);
+    if (!out.f8Sent) throw new Error("the disposable HUD lost the keyboard");
     // What F8 does, by layout (electron/player.mjs repairControls): with
     // the hang confirmed inside Riwaq's window it restarts MPV as it was
     // (notice "أعدنا تشغيل المشغل…"); unconfirmed, it reloads only the HUD
@@ -188,48 +231,79 @@ async function layout(separate) {
       "أعدنا تحميل أدوات التحكم",
       "نعيد المشاهدة داخل رِواق",
     ];
-    const restarted = async () => {
-      const now = mpvPids(electronPid);
-      if (now.length && !now.includes(mpv)) return `new MPV ${now[0]}`;
+    const recoveryNotice = async () => {
       const list = await notices();
-      const hit = Array.isArray(list)
+      return Array.isArray(list)
         ? list.find(
             (n) => n.at >= pressed && effects.some((e) => n.text.includes(e)),
           )
         : null;
-      return hit ? hit.text : null;
     };
-    const during = await until(restarted, "", 15000).catch(() => null);
-    out.f8DuringHang = during
-      ? { delivered: true, ms: Date.now() - pressed, effect: during }
+    const observed = await until(
+      async () => guard.state.release || (await recoveryNotice()),
+      "",
+      12000,
+    ).catch(() => null);
+    guard.requestRelease();
+    const release = await until(
+      () => guard.state.release,
+      "no cleanup acknowledgement from the independent MPV guard",
+      45000,
+    );
+    out.cleanup = release.cleanup;
+    out.resumedAt = release.at - began;
+    const effect = observed?.text
+      ? observed
+      : await until(recoveryNotice, "", 10000).catch(() => null);
+    const evidence = effect
+      ? { delivered: true, ms: effect.at - pressed, effect: effect.text }
       : { delivered: false };
-    resumeAll();
-    clearTimeout(watchdog);
-    out.resumedAt = Date.now() - began;
-    if (!during) {
-      // Held back by a shared input queue, or lost?
-      const after = await until(restarted, "", 10000).catch(() => null);
-      out.f8AfterResume = after
-        ? { delivered: true, ms: Date.now() - pressed, effect: after }
-        : { delivered: false };
-    }
+    // Delivery is dated by the main-page event, independent of the
+    // observation loop or a HUD reload that temporarily delays its reads.
+    out.f8DuringHang =
+      effect?.at < release.at ? evidence : { delivered: false };
+    out.f8AfterResume =
+      effect?.at >= release.at ? evidence : { delivered: false };
     const list = await notices();
     out.notices = Array.isArray(list)
       ? list.map((n) => ({ ms: n.at - began, text: n.text }))
       : list;
     // The viewing after it: still active, paused state kept.
-    const s = await within(
-      hud.evaluate(() => window.riwaq.call("hudSnapshot")),
-      5000,
-    ).catch(() => null);
-    out.after = s?.player
-      ? { active: s.player.active, pause: s.player.pause }
+    let s = null;
+    await until(
+      async () => {
+        const current = app
+          .windows()
+          .find((page) => !page.isClosed() && page.url().endsWith("#hud"));
+        if (!current) return false;
+        const candidate = await within(
+          current.evaluate(() => window.riwaq.call("hudSnapshot")),
+          1200,
+        );
+        if (candidate?.player) s = candidate.player;
+        return (
+          s?.active && s.pause && Math.abs(s.position - before.position) < 0.6
+        );
+      },
+      "the replacement HUD reports the same paused viewing",
+      15000,
+    ).catch(() => {});
+    out.after = s
+      ? {
+          active: s.active,
+          pause: s.pause,
+          position: s.position,
+        }
       : s;
+    out.pausedPositionPreserved =
+      out.after?.active === true &&
+      out.after.pause === true &&
+      Math.abs(out.after.position - out.before.position) < 0.6;
     out.verdict = !separate
       ? out.f8DuringHang.delivered
         ? "F8 reached Riwaq during the hang"
         : out.f8AfterResume?.delivered
-          ? "F8 was held back until MPV resumed (shared input queue)"
+          ? "F8 was handled only after MPV resumed"
           : "F8 did not reach Riwaq"
       : out.f8DuringHang.delivered
         ? "control: F8 reached Riwaq"
@@ -239,8 +313,15 @@ async function layout(separate) {
     out.error = String(error?.stack || error);
     console.log(`FAIL ${label}: ${error.message}`);
   } finally {
-    clearTimeout(watchdog);
-    resumeAll();
+    guard?.requestRelease();
+    if (guard) {
+      const release = await until(
+        () => guard.state.release,
+        "suspension cleanup did not acknowledge",
+        45000,
+      ).catch(() => null);
+      out.cleanup ??= release?.cleanup || "unconfirmed";
+    }
     save();
     await app.close().catch(() => {});
   }
@@ -252,7 +333,6 @@ try {
     await layout(separate);
   }
 } finally {
-  resumeAll();
   fixture.server.close();
   save();
 }

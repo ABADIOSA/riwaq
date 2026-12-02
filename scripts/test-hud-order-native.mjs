@@ -31,6 +31,7 @@ import {
   mediaFixture,
   mpvPids,
   mpvTopWindow,
+  pidOf,
   postSysCommand,
   restoreInactive,
   rootAt,
@@ -111,7 +112,11 @@ async function mode(separate) {
         .evaluate(() => window.riwaq.call("hudSnapshot"))
         .then((s) => s.player);
     await startViewing(call, { separate });
-    const electronPid = app.process().pid;
+    // Playwright may launch Electron through a Windows wrapper. The
+    // BrowserWindow owner, not that wrapper, starts the playback process.
+    const firstWindows = await windowHandles(app);
+    const electronPid = pidOf(firstWindows.main);
+    assert.equal(electronPid, await app.evaluate(() => process.pid));
     const handles = async () => {
       const h = await windowHandles(app);
       const pid = mpvPids(electronPid)[0];
@@ -119,6 +124,11 @@ async function mode(separate) {
       return { ...h, mpv: top ? String(top) : null, mpvPid: pid || null };
     };
     let w = await handles();
+    if (separate)
+      w = await until(async () => {
+        const current = await handles();
+        return current.mpv && current;
+      }, "the separate viewing's owned MPV HWND is present");
     // The independent program over the picture's middle, clear of the
     // HUD's bottom bar (where "return" clicks land).
     const area = separate ? windowRect(w.mpv) : windowRect(w.hud);
@@ -132,14 +142,33 @@ async function mode(separate) {
     const play = () => hud.getByTitle("تشغيل أو إيقاف مؤقت (Space)");
 
     /** The program in front by a real click on its own strip. */
+    const setOtherTopmost = async (enabled) => {
+      other.setTopmost(enabled);
+      await until(
+        () => topmost(other.hwnd) === enabled,
+        "the independent program changed its topmost setting",
+      );
+    };
     const toOther = async () => {
-      const r = await clickAt(other.strip, other.hwnd);
+      let click = await clickAt(other.strip, other.hwnd);
+      if (!click.sent) {
+        // Expose the fixture's activation strip when the overlapping viewer
+        // is in front. Return it to the tested band before measuring a hit.
+        if (topmost(other.hwnd)) await setOtherTopmost(false);
+        await setOtherTopmost(true);
+        click = await clickAt(other.strip, other.hwnd);
+        if (!separate) await setOtherTopmost(false);
+      }
+      if (!click.sent)
+        throw new Error(
+          `the independent activation click hit ${observe(w, other, other.strip).hit}`,
+        );
       await until(
         () => foreground() === other.hwnd,
         "the independent program is in front",
         5000,
       );
-      return r;
+      return click;
     };
     /** Whether a real click on its button reaches it, repeatedly. */
     const checkOther = async (name, { cycles = 3 } = {}) => {
@@ -233,14 +262,14 @@ async function mode(separate) {
       // picture where the program does not cover it.
       const mpv = windowRect(w.mpv);
       const spot = { x: mpv.x + 40, y: mpv.y + Math.round(mpv.height / 2) };
-      const r = await clickAt(spot);
+      const r = await clickAt(spot, w.mpv);
       await until(
         async () => (await call("diagnostics")).controls.visible,
         "the HUD returns over MPV once it is in front",
         5000,
       ).catch(() => {});
       step("6/7. back through MPV's own window: the HUD returns", {
-        pass: (await call("diagnostics")).controls.visible,
+        pass: r.sent && (await call("diagnostics")).controls.visible,
         clickHit: r.hit,
       });
       if (!(await snapshot()).pause)
@@ -266,13 +295,32 @@ async function mode(separate) {
     // 10: full screen (embedded: Riwaq's own window; separate: MPV's is).
     // Full screen is entered while the program is in front (a full-screen
     // window behind it must not come over it, nor its HUD).
-    if (!separate) {
+    await toOther();
+    await call("playerCommand", { action: "fullscreen" });
+    await delay(1500);
+    await checkOther("10. full screen, another program in front");
+    await call("playerCommand", { action: "fullscreen" });
+    await delay(1000);
+    if (separate) {
       await toOther();
-      await call("playerCommand", { action: "fullscreen" });
-      await delay(1500);
-      await checkOther("10. full screen, another program in front");
-      await call("playerCommand", { action: "fullscreen" });
-      await delay(1000);
+      await setOtherTopmost(false);
+      await delay(1250);
+      const before = other.clicks;
+      const seen = observe(w, other, other.press);
+      const click = await clickAt(other.press, other.hwnd);
+      await until(() => other.clicks > before, "", 2000).catch(() => {});
+      step("ordinary independent window over on-top MPV", {
+        pass:
+          seen.foreground === "independent" &&
+          (seen.hit === "mpv" ||
+            (seen.hit === "independent" &&
+              click.sent &&
+              other.clicks === before + 1)),
+        ...seen,
+        delivered: other.clicks - before,
+        mpvOntopInterception: seen.hit === "mpv",
+      });
+      await setOtherTopmost(true);
     }
     // 12: the viewing replaced (by the other layout), then closed, while
     // the program is in front. MPV's own new on-top window may cover the

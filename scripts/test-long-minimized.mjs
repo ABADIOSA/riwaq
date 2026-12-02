@@ -277,7 +277,14 @@ try {
       videoId: "r3fix:a",
     });
     await until(
-      async () => (await call("diagnostics")).controls.ready,
+      async () => {
+        const { controls } = await call("diagnostics");
+        return (
+          controls.ready &&
+          controls.active &&
+          controls.separate === (mode === "paused-separate")
+        );
+      },
       "the viewing and its controls",
       40000,
     );
@@ -288,6 +295,14 @@ try {
       ))
     )
       await call("playerCommand", { action: "pause" });
+    await until(
+      () =>
+        evaluate(
+          `window.riwaq.call("hudSnapshot").then((s) => s.player.pause === true)`,
+          "hud",
+        ),
+      "MPV acknowledges pause before minimization",
+    );
   }
   const windows = await until(() => {
     const w = topWindowsOf(child.pid);
@@ -302,7 +317,15 @@ try {
   event("minimised");
   if (foreign) {
     other = await foreignApp({ x: 200, y: 200, width: 600, height: 400 });
-    await clickAt(other.strip, other.hwnd);
+    const click = await clickAt(other.strip, other.hwnd);
+    if (!click.sent)
+      throw new Error(
+        "the independent window did not receive the activation click",
+      );
+    await until(
+      () => foreground() === other.hwnd,
+      "the independent program owns the foreground",
+    );
     event("independent program in front", {
       foreground: foreground() === other.hwnd,
     });
@@ -361,6 +384,11 @@ try {
   await until(() => !isIconic(windows.main), "restored", 10000);
   result.restoreMs = Math.round(performance.now() - restoring);
   await delay(1800); // the settle passes
+  if (mode !== "browse")
+    result.pausedAfterRestore = await evaluate(
+      `window.riwaq.call("hudSnapshot").then((s) => s.player.pause === true)`,
+      "hud",
+    );
   const after = topWindowsOf(child.pid);
   result.firstInput = await firstInput(after);
   // Riwaq's own account of the spell (counts and times only).
@@ -375,7 +403,8 @@ try {
   result.pass =
     !result.events.some((e) => e.kind.startsWith("unexpected")) &&
     result.firstInput.acted &&
-    (mode === "browse" || result.viewing?.active === true);
+    (mode === "browse" ||
+      (result.pausedAfterRestore && result.viewing?.active === true));
 } catch (error) {
   result.error = error.message;
 } finally {

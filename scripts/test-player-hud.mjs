@@ -540,10 +540,26 @@ try {
       true,
       "reload hydrates paused playback",
     );
+    // The DOM can hydrate before main acknowledges the new HUD's bounds.
+    // Let production show and position it before sending native input.
+    try {
+      await waitFor(async () => {
+        const { controls } = await call("diagnostics");
+        return (
+          controls.ready && controls.visible && controls.covered === separate
+        );
+      }, "production restores the native HUD after reload");
+    } catch (error) {
+      const { controls } = await call("diagnostics");
+      console.log(JSON.stringify({ separate, controlsAfterReload: controls }));
+      throw error;
+    }
     await nativeHudClick(
       app,
       hud,
       hud.getByTitle("تشغيل أو إيقاف مؤقت (Space)"),
+      0.5,
+      { arrange: false },
     );
     await waitFor(
       async () => !(await snapshot()).player.pause,
@@ -553,6 +569,8 @@ try {
       app,
       hud,
       hud.getByTitle("تشغيل أو إيقاف مؤقت (Space)"),
+      0.5,
+      { arrange: false },
     );
     await waitFor(
       async () => (await snapshot()).player.pause,
