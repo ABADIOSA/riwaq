@@ -338,6 +338,14 @@ export async function runDiagnostics(deps) {
           "أدوات رِواق لم تؤكد أنها تعمل لهذه المشاهدة، فأدوات MPV تعمل احتياطاً. F8 يستعيدها",
         data: c,
       };
+    // Another program in front: over MPV's window the HUD steps aside
+    // (core/window-life.mjs hudPolicy), which is not a failure.
+    if (c.separate && c.decision?.reason === "other-front")
+      return {
+        detail:
+          "برنامج آخر في الواجهة، فتتنحى أدوات رِواق عن نافذة MPV وتعمل أدوات MPV حتى تعود إلى المشاهدة",
+        data: c,
+      };
     if (c.separate && !(c.visible && c.covered))
       return {
         status: "warn",

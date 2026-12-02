@@ -1720,18 +1720,31 @@ function owner() {
 /** The HUD's state for the diagnostics: flags and a rectangle, nothing else. */
 function controlsState() {
   const state = player?.state || {};
+  const exists = !!hud && !hud.isDestroyed();
+  const native = state.active && state.separate ? separateNative() : null;
   return {
     enabled: overlayEnabled(),
     loaded: hudReady,
     active: !!state.active,
     separate: !!state.separate,
     ready: hudReady && hudHealth.usable(state),
-    visible: !!hud && !hud.isDestroyed() && hud.isVisible(),
-    focusable: !!hud && !hud.isDestroyed() && hud.isFocusable(),
-    focused: !!hud && !hud.isDestroyed() && hud.isFocused(),
+    visible: exists && hud.isVisible(),
+    topmost: exists && hud.isAlwaysOnTop(),
+    focusable: exists && hud.isFocusable(),
+    focused: exists && hud.isFocused(),
+    // Who Win32 says is in front ("hud", "main", "mpv", "riwaq", "other",
+    // "none"), and the last placement's answer with its reason
+    // (core/window-life.mjs hudPolicy): words and flags only.
+    front: exists ? hudFront(native) : "none",
+    decision: hudDecision,
+    generation: hudGeneration,
+    closing: hudClosing,
+    // Whether a page-recovery question would be asked now (never while
+    // MPV's own on-top window covers the screen).
+    recoveryMayAsk: recoveryMayAsk(),
     surface: surfaceShown,
     covered: !!player?.covered,
-    separateWindow: state.separate ? separateHudRect() : null,
+    separateWindow: state.separate ? separateHudRect(native) : null,
   };
 }
 async function diagnostics() {

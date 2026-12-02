@@ -190,7 +190,7 @@ export async function until(check, label, ms = 10000) {
 /**
  * Starts a viewing of the fixture and waits for MPV and, unless `hud` is
  * false, for the HUD to cover it (over MPV's window it stays withdrawn
- * while another program is in front: hudOrderPlan).
+ * while another program is in front: core/window-life.mjs hudPolicy).
  */
 export async function startViewing(call, { separate, hud = true }) {
   const { streams } = await call("streams", { type: "movie", id: "r3fix:a" });
@@ -355,6 +355,9 @@ export function ownedWindowAnswers(h, pid) {
   return !!sendMessageTimed(H(h), 0, 0, 0, 0x22, 100, null);
 }
 export const topmost = (h) => (exStyle(H(h), -20) & 0x8) !== 0;
+/** A message box (class #32770) by its exact title, or "0". */
+export const dialogWindow = (title) =>
+  handleOf(findApi(null, null, "#32770", title));
 export function windowRect(h) {
   const r = {};
   rectApi(H(h), r);

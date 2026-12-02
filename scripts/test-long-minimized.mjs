@@ -18,6 +18,14 @@
 // - the outcome: a real restore (WM_SYSCOMMAND SC_RESTORE, the taskbar's
 //   path), then the first real click (SendInput after Windows hit-tests
 //   the intended window) and its effect, and Riwaq's own life log.
+// - Windows' own events (round 4, scripts/fixtures/window-events.mjs): a
+//   WinEvent hook limited to Riwaq's process records minimise start/end,
+//   show, hide, destroy and Riwaq taking the foreground as they happen,
+//   each with how long Windows had seen no input from anyone; every
+//   harness action is logged before it is sent, and `classification`
+//   names what ended the run (`exit`, `unexpectedRestore`,
+//   `windowGoneBeforeHarnessClose`, `sleepGapMs`, DevTools failures while
+//   the process lived). Riwaq itself never sends WM_SYSCOMMAND.
 // It never sleeps, locks or wakes the machine: on an isolated Windows
 // machine an operator may do that during the spell (see the handoff), and
 // the result shows the gap and Riwaq's suspend/resume/lock/unlock counts.
@@ -50,6 +58,7 @@ import {
   topWindowsOf,
   topmost,
 } from "./native-fixture.mjs";
+import { idleMs, watchWindowEvents } from "./fixtures/window-events.mjs";
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -112,6 +121,22 @@ const child = spawn(
   { cwd: process.cwd(), env, stdio: "ignore", windowsHide: false },
 );
 result.process.pid = child.pid;
+result.windowEvents = [];
+let stopEvents = () => {};
+try {
+  stopEvents = watchWindowEvents(child.pid, (e) => {
+    result.windowEvents.push({
+      atMs: Math.round(performance.now() - t0),
+      ...e,
+      afterHarnessClose: result.process.harnessClosed,
+    });
+    record();
+  });
+  result.windowEventsAvailable = true;
+} catch (error) {
+  result.windowEventsAvailable = false;
+  result.windowEventsError = error.message;
+}
 child.on("exit", (code, signal) => {
   result.process.exit = {
     code,
@@ -314,6 +339,7 @@ try {
 
   // Minimise through the title bar's path, then (optionally) another
   // program in front, activated by a real click.
+  event("harness requested minimise");
   postSysCommand(windows.main, SC_MINIMIZE);
   await until(() => isIconic(windows.main), "minimised", 10000);
   event("minimised");
@@ -365,6 +391,7 @@ try {
       exists,
       iconic: exists && isIconic(windows.main),
       visible: exists && isVisible(windows.main),
+      idleMs: idleMs(),
       foreground:
         foreground() === windows.main || windows.owned.includes(foreground())
           ? "riwaq"
@@ -400,7 +427,10 @@ try {
 
   // The restore and the first real input.
   const restoring = performance.now();
-  if (isIconic(windows.main)) postSysCommand(windows.main, SC_RESTORE);
+  if (isIconic(windows.main)) {
+    event("harness requested restore");
+    postSysCommand(windows.main, SC_RESTORE);
+  }
   await until(() => !isIconic(windows.main), "restored", 10000);
   result.restoreMs = Math.round(performance.now() - restoring);
   await delay(1800); // the settle passes
@@ -444,6 +474,8 @@ try {
     result.process.harnessClosed = true;
     event("harness terminated its process");
   }
+  stopEvents();
+  result.classification = classify();
   record();
   console.log(
     `${result.pass ? "PASS" : "FAIL"} ${mode}: held ${Math.round((result.heldMs || 0) / 1000)} s` +
@@ -451,4 +483,44 @@ try {
   );
   console.log(file);
   process.exitCode = result.pass ? 0 : 1;
+}
+
+/** What ended the run, from the records above (no guess about senders). */
+function classify() {
+  const at = (test) => result.events.find(test)?.atMs ?? null;
+  const restoreAsked = at((e) => e.kind === "harness requested restore");
+  const closeAsked = at((e) =>
+    /^harness (requested close|terminated)/.test(e.kind),
+  );
+  const main = result.windows?.main;
+  const ev = result.windowEvents || [];
+  const first = (kind) => ev.find((e) => e.kind === kind && e.hwnd === main);
+  const restored = first("minimize-end");
+  const destroyed = first("destroy");
+  const exit = result.process.exit;
+  return {
+    eventsAvailable: !!result.windowEventsAvailable,
+    exit: !exit
+      ? "not observed"
+      : exit.afterHarnessClose
+        ? "after the harness closed it"
+        : "without a harness close",
+    exitCode: exit?.code ?? null,
+    // A restore before the harness asked for one, with the time since the
+    // last input anyone made: a long idle means a program sent it.
+    unexpectedRestore:
+      restored && (restoreAsked === null || restored.atMs < restoreAsked)
+        ? { atMs: restored.atMs, idleMs: restored.idleMs }
+        : null,
+    windowGoneBeforeHarnessClose:
+      destroyed && (closeAsked === null || destroyed.atMs < closeAsked)
+        ? { atMs: destroyed.atMs, idleMs: destroyed.idleMs }
+        : null,
+    sleepGapMs:
+      result.events.find((e) => e.kind.startsWith("clock gap"))?.ms ?? null,
+    devtoolsFailuresWhileAlive: result.cdp.filter(
+      (c) => !c.ok && c.processAlive,
+    ).length,
+    riwaqLifeLogRead: !!result.lifeLog && !result.lifeLog.error,
+  };
 }

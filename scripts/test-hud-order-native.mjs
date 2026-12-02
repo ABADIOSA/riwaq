@@ -1,6 +1,17 @@
-// Codex's second 0.58 review, P2, on Windows: whether Riwaq's HUD takes
-// clicks meant for another program in front, in both layouts, and whether it
-// takes the first click again once the viewer is back in Riwaq.
+// Codex's second 0.58 review, P2, and the final independent review (round
+// 4), on Windows: whether Riwaq's HUD takes clicks meant for another program
+// in front, in both layouts; whether it takes the first click again once the
+// viewer is back in Riwaq; whether it comes back after its page reloads or
+// its window is recreated, and never over another program; and where a
+// question of Riwaq's stands during a viewing and after it.
+//
+// Round 4 (core/window-life.mjs hudPolicy): over MPV's own window the HUD
+// is withdrawn while another program is in front, so a press at the HUD's
+// place reaches MPV; the viewer comes back by a real click on MPV's picture
+// (MPV's own left click toggles pause, as it does whenever its controller
+// stands in), and the HUD returns over MPV with the focus. Each step records
+// the diagnostic's `front` (Win32) beside `electronFocused` (Electron's own
+// record), the decision's reason and the HUD window's generation.
 //
 // Real Electron, the real HUD window, bundled MPV, a local synthetic source
 // and an independent WinForms program in its own process, overlapping the
@@ -15,6 +26,9 @@
 // Build first (npm run build). Needs Playwright.
 //   node scripts/test-hud-order-native.mjs
 //   HUD_ORDER_ONLY=separate node scripts/test-hud-order-native.mjs
+// A before run (cefea4d): run this script with the working directory in a
+// built checkout of that revision; it launches Riwaq from the working
+// directory, and the round-4 fields read null there.
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -22,6 +36,7 @@ import {
   addonServer,
   clickAt,
   delay,
+  dialogWindow,
   foreground,
   foreignApp,
   hudPage,
@@ -111,6 +126,21 @@ async function mode(separate) {
       hud
         .evaluate(() => window.riwaq.call("hudSnapshot"))
         .then((s) => s.player);
+    /** main's own view of the HUD (diagnostics), round-4 fields included. */
+    const controls = async () => {
+      const c = (await call("diagnostics")).controls || {};
+      return {
+        visible: !!c.visible,
+        topmost: c.topmost ?? null,
+        ready: !!c.ready,
+        covered: !!c.covered,
+        electronFocused: !!c.focused,
+        front: c.front ?? null,
+        reason: c.decision?.reason ?? null,
+        generation: c.generation ?? null,
+        recoveryMayAsk: c.recoveryMayAsk ?? null,
+      };
+    };
     await startViewing(call, { separate });
     // Playwright may launch Electron through a Windows wrapper. The
     // BrowserWindow owner, not that wrapper, starts the playback process.
@@ -180,18 +210,32 @@ async function mode(separate) {
         await delay(100);
       }
       const seen = observe(w, other, other.press);
+      const state = await controls().catch(() => null);
       const click = await clickAt(other.press, other.hwnd);
       await until(() => other.clicks > before, "", 2000).catch(() => {});
       const player = await snapshot().catch(() => null);
+      // Over MPV's window the HUD steps aside (round 4); a press where the
+      // HUD stood reaches MPV, never the HUD.
+      const hudSpot = separate
+        ? await screenPoint(app, hud, play()).catch(() => null)
+        : null;
+      const atHud = hudSpot ? observe(w, other, hudSpot).hit : null;
       step(name, {
         pass:
           samples.every((h) => h === "independent") &&
           click.sent &&
           other.clicks === before + 1 &&
-          seen.foreground === "independent",
+          seen.foreground === "independent" &&
+          (!separate ||
+            (state && !state.visible && state.reason === "other-front")),
         samples,
         ...seen,
         delivered: other.clicks - before,
+        controls: state,
+        // Evidence for the mechanism: Electron's record of the HUD's focus
+        // while Win32 says another program is in front.
+        electronFocusedWhileOtherInFront: state?.electronFocused ?? null,
+        hitWhereHudStood: atHud,
         player: player && { pause: player.pause, active: player.active },
       });
     };
@@ -200,7 +244,36 @@ async function mode(separate) {
      * while another program is still in front, activates the HUD AND acts
      * (an activation that ate it is the 0.46.0 report).
      */
+    /**
+     * Over MPV's window with the HUD withdrawn: the viewer comes back by a
+     * real click on MPV's picture where nothing else covers it, and the HUD
+     * returns over MPV within a few follow-ups (no helper raises it).
+     */
+    const backThroughMpv = async () => {
+      const r = windowRect(w.mpv);
+      const spot = { x: r.x + 40, y: r.y + Math.round(r.height / 2) };
+      const pausedAtMpv = (await snapshot()).pause;
+      const started = Date.now();
+      const click = await clickAt(spot, w.mpv);
+      const back = await until(
+        async () => {
+          const c = await controls();
+          return c.visible && c.covered && c;
+        },
+        "",
+        5000,
+      ).catch(() => null);
+      return {
+        sent: click.sent,
+        hit: click.hit === String(w.mpv) ? "mpv" : click.hit,
+        hudBackMs: back ? Date.now() - started : null,
+        frontAfter: back?.front ?? null,
+        mpvClickToggledPause: (await snapshot()).pause !== pausedAtMpv,
+      };
+    };
     const checkReturn = async (name) => {
+      const via =
+        separate && !(await controls()).visible ? await backThroughMpv() : null;
       const at = await screenPoint(app, hud, play());
       const before = observe(w, other, at);
       const pausedBefore = (await snapshot()).pause;
@@ -213,16 +286,76 @@ async function mode(separate) {
       const after = await snapshot();
       step(name, {
         pass:
+          (!via || (via.sent && via.hudBackMs !== null)) &&
           before.hit === "riwaq-hud" &&
           first.sent &&
           after.pause !== pausedBefore,
+        backThroughMpv: via,
         returnHit: before.hit,
         foregroundBefore: before.foreground,
         ...observe(w, other, at),
+        controls: await controls().catch(() => null),
         firstPressToggledPause: after.pause !== pausedBefore,
       });
       // Leave it paused for the next step.
       if (!after.pause) await call("playerCommand", { action: "pause" });
+    };
+
+    /**
+     * A message box of Riwaq's own, without a parent (as PageRecovery's
+     * questions are), opened from main and closed by its signal: where
+     * Windows puts it, who is in front, what a press at its centre hits.
+     */
+    const askQuestion = async () => {
+      const title = `Riwaq round 4 question ${Date.now()}`;
+      await app.evaluate(({ dialog }, text) => {
+        globalThis.__round4Question = new AbortController();
+        void dialog
+          .showMessageBox({
+            title: text,
+            message: "Round 4 verification question",
+            type: "warning",
+            buttons: ["Wait", "Reload"],
+            cancelId: 0,
+            noLink: true,
+            signal: globalThis.__round4Question.signal,
+          })
+          .catch(() => {});
+      }, title);
+      let found = "0";
+      try {
+        found = await until(
+          () => {
+            const h = dialogWindow(title);
+            return h !== "0" && h;
+          },
+          "",
+          3000,
+        ).catch(() => "0");
+        if (found === "0") return { found: false };
+        const r = windowRect(found);
+        const centre = {
+          x: r.x + Math.round(r.width / 2),
+          y: r.y + Math.round(r.height / 2),
+        };
+        const seen = observe(w, other, centre);
+        return {
+          found: true,
+          hit: rootAt(centre) === found ? "dialog" : seen.hit,
+          foreground: foreground() === found ? "dialog" : seen.foreground,
+          topmost: topmost(found),
+          order: zOrder({
+            hud: w.hud,
+            mpv: w.mpv,
+            main: w.main,
+            independent: other.hwnd,
+            dialog: found,
+          }),
+        };
+      } finally {
+        await app.evaluate(() => globalThis.__round4Question?.abort());
+        await delay(800);
+      }
     };
 
     // 1/4/5: playing, the program over the HUD, several placement cycles.
@@ -256,26 +389,81 @@ async function mode(separate) {
     hud = await hudPage(app, main);
     hud.setDefaultTimeout(10000);
     await checkOther("6/7. HUD hidden, recreated and shown again");
-    if (separate) {
-      // Withdrawn while the program was in front (never newly shown over
-      // it): Riwaq's MPV window brings it back, by a real click on MPV's
-      // picture where the program does not cover it.
-      const mpv = windowRect(w.mpv);
-      const spot = { x: mpv.x + 40, y: mpv.y + Math.round(mpv.height / 2) };
-      const r = await clickAt(spot, w.mpv);
+    await checkReturn("8/9. first native click after a recreation");
+    // R1 (round 4, finding B): the HUD's page reloads while Riwaq is in
+    // front and the HUD has the keyboard. It comes back by itself (no
+    // helper shows or raises it), takes the first click, and the viewing
+    // keeps its state.
+    {
+      const title = await screenPoint(
+        app,
+        hud,
+        hud.locator(".hud-title").first(),
+      );
+      await clickAt(title, w.hud);
       await until(
-        async () => (await call("diagnostics")).controls.visible,
-        "the HUD returns over MPV once it is in front",
+        () => foreground() === String(w.hud),
+        "the HUD has the keyboard",
         5000,
       ).catch(() => {});
-      step("6/7. back through MPV's own window: the HUD returns", {
-        pass: r.sent && (await call("diagnostics")).controls.visible,
-        clickHit: r.hit,
+      const before = await controls();
+      const paused = (await snapshot()).pause;
+      await hud.reload();
+      const back = await until(
+        async () => {
+          const c = await controls();
+          return c.ready && c.visible && c.covered === separate && c;
+        },
+        "",
+        15000,
+      ).catch(() => null);
+      const fg = foreground();
+      step("R1. reloaded while Riwaq is in front: the HUD returns by itself", {
+        pass:
+          !!back &&
+          [String(w.hud), String(w.main)].includes(fg) &&
+          (await snapshot()).pause === paused,
+        controlsBefore: before,
+        controlsAfter: back,
+        ...observe(w, other, null),
+        pauseKept: (await snapshot()).pause === paused,
       });
-      if (!(await snapshot()).pause)
-        await call("playerCommand", { action: "pause" });
+      await checkReturn("R1. first native click after the reload");
     }
-    await checkReturn("8/9. first native click after a recreation");
+    // R2: reloaded while another program is in front: never shown over it
+    // (separate: withdrawn until Riwaq is in front again).
+    await toOther();
+    await hud.reload();
+    await until(
+      async () => (await controls()).ready,
+      "the reloaded HUD reported",
+      15000,
+    ).catch(() => {});
+    await checkOther("R2. reloaded while another program is in front");
+    await checkReturn("R2. back after the reload");
+    // D1 (round 4): may a question about the main page be asked now? With
+    // Riwaq in front, yes inside its window; never while MPV's own on-top
+    // window covers the screen (core/window-life.mjs mayAskNow).
+    {
+      const c = await controls();
+      step("D1. a recovery question waits while MPV's window covers", {
+        pass: c.recoveryMayAsk === !separate,
+        controls: c,
+      });
+      // Where a question of Riwaq's stands now. Inside Riwaq's window it
+      // must be in front, take the click, and the HUD must take the first
+      // click again once it closes. Over MPV's window it is recorded only:
+      // MPV's --ontop window covers it (the owner's choice), which is why
+      // the question waits.
+      const seen = await askQuestion();
+      step(
+        separate
+          ? "D2. (recorded) a question during a true-HDR viewing"
+          : "D2. a question during the viewing is in front and takes the click",
+        separate ? { ...seen } : { pass: seen.hit === "dialog", ...seen },
+      );
+      if (!separate) await checkReturn("D2. after the question closed");
+    }
     // 11: rapid switching.
     for (let i = 0; i < 6; i++) {
       await toOther();
@@ -284,6 +472,15 @@ async function mode(separate) {
         pass: hit === "independent",
         hit,
       });
+      if (separate) {
+        // Withdrawn: back through MPV's picture, then the HUD returns.
+        const via = await backThroughMpv();
+        step(`11. rapid switch ${i + 1}: back through MPV, the HUD returns`, {
+          pass: via.sent && via.hudBackMs !== null,
+          ...via,
+        });
+        continue;
+      }
       const at = await screenPoint(app, hud, hud.locator(".hud-title").first());
       const r = await clickAt(at, w.hud);
       await delay(150);
@@ -341,6 +538,34 @@ async function mode(separate) {
     await delay(1500);
     w = await handles();
     await checkOther("12. viewing closed while another program is in front");
+    // D3 (round 4): after the viewing, with another program in front, no
+    // question may be asked; back in Riwaq's window by a real click, it may,
+    // and it opens in front of everything and takes the click.
+    {
+      const away = await controls();
+      const r = windowRect(w.main);
+      const spot = { x: r.x + 40, y: r.y + Math.round(r.height / 2) };
+      const click = await clickAt(spot, w.main);
+      await until(() => foreground() === String(w.main), "", 3000).catch(
+        () => {},
+      );
+      const home = await controls();
+      const seen = await askQuestion();
+      step(
+        "D3. after the viewing a question waits for Riwaq, then is in front",
+        {
+          pass:
+            away.recoveryMayAsk === false &&
+            click.sent &&
+            home.recoveryMayAsk === true &&
+            seen.hit === "dialog",
+          away: away.recoveryMayAsk,
+          home: home.recoveryMayAsk,
+          backClick: click.sent,
+          ...seen,
+        },
+      );
+    }
     results.push({ mode: label, mpvPid: w.mpvPid, steps });
   } catch (error) {
     results.push({ mode: label, error: String(error?.stack || error), steps });

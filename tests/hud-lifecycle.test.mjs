@@ -151,3 +151,44 @@ test("the Win32 foreground read is read-only and bounded to Riwaq's and its MPV'
   // MPV's window is recognised by the viewing's own process only.
   assert.match(host, /if \(ownedBy\(h, pid\)\) \{/);
 });
+
+test("the diagnostic reports who is in front and why the HUD stepped aside, in words only", () => {
+  const state = between(
+    "function controlsState() {",
+    "async function diagnostics()",
+  );
+  for (const field of [
+    "topmost: exists && hud.isAlwaysOnTop(),",
+    'front: exists ? hudFront(native) : "none",',
+    "decision: hudDecision,",
+    "generation: hudGeneration,",
+    "closing: hudClosing,",
+    "recoveryMayAsk: recoveryMayAsk(),",
+  ])
+    assert.ok(state.includes(field), field);
+  // No handle, path or address leaves main.
+  assert.doesNotMatch(state, /hudHandle|getNativeWindowHandle|sourceId/);
+  const diagnose = read("../electron/diagnose.mjs");
+  assert.match(diagnose, /c\.decision\?\.reason === "other-front"/);
+});
+
+test("the MPV hang probe only reads what Windows knows: no message is sent to MPV's thread", () => {
+  // Round 4: a WM_NULL send from main would be a synchronous call into MPV's
+  // thread, whose window shares Riwaq's input queue; the probe stays on
+  // IsHungAppWindow and stays a diagnostic (scripts/test-hang-signals-native
+  // .mjs measures what each signal sees).
+  const host = read("../electron/video-host.mjs");
+  assert.doesNotMatch(host, /SendMessage|PostMessage|SendNotifyMessage/);
+  const hung = host.slice(
+    host.indexOf("  childHung(pid) {"),
+    host.indexOf("  hide() {"),
+  );
+  assert.match(hung, /ownedBy\(child, pid\) && isHung\(child\)/);
+  const player = read("../electron/player.mjs");
+  const check = player.slice(
+    player.indexOf("  checkHang() {"),
+    player.indexOf("  interruptHang() {"),
+  );
+  assert.match(check, /if \(verdict\) this\.onHung\?\.\(verdict\);/);
+  assert.doesNotMatch(check, /restart|stop\(|kill|terminate/i);
+});

@@ -532,6 +532,8 @@ test("main asks with Win32's foreground and MPV's covering window, and re-asks a
     ask,
     /const covered = separateCovers\(\);\n\s+return mayAskNow\(\{ front: hudFront\(covered\), covered: !!covered \}\);/,
   );
+  // The diagnostic reports the same answer the recovery would get.
+  assert.match(main, /recoveryMayAsk: recoveryMayAsk\(\),/);
   assert.doesNotMatch(
     main,
     /foreground: \(\) => !!BrowserWindow\.getFocusedWindow\(\)/,
