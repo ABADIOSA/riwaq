@@ -911,6 +911,36 @@ test("explicit recovery 15: after a recovery, an ordinary crash reloads as befor
   assert.equal(t.contents.reloads, 2, "and reloaded like one");
 });
 
+test("a renderer crash while an explicit reload is waiting to retry consumes crash budget", async () => {
+  const s = setup();
+  await chooseReload(s);
+  s.exit();
+  await s.time.advance(RELOAD_DELAY_MS);
+  await s.time.advance(RECOVER_LOAD_MS);
+  s.crash();
+  assert.equal(s.recovery.crashGuard.times.length, 1);
+  assert.equal(s.recovery.op, null);
+  await s.time.advance(RELOAD_DELAY_MS);
+  assert.equal(s.contents.reloads, 2);
+  assert.equal(s.log.at(-1).reason, "crash");
+});
+
+test("a synchronous main-frame reload failure preserves the scheduled retry", async () => {
+  const s = setup();
+  const reload = s.contents.reload.bind(s.contents);
+  s.contents.reload = () => {
+    reload();
+    if (s.contents.reloads === 1)
+      s.contents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", "x", true);
+  };
+  await chooseReload(s);
+  s.exit();
+  await s.time.advance(2 * RELOAD_DELAY_MS);
+  assert.equal(s.contents.reloads, 2);
+  s.finish();
+  assert.equal(s.log.at(-1).kind, "renderer-restored");
+});
+
 test("explicit recovery 16: an open question is closed by a crash, a quit and the page answering; none of them reloads", async () => {
   for (const close of ["crash", "quit", "responsive"]) {
     const s = setup();

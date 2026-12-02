@@ -446,8 +446,8 @@ export const RECOVER_ATTEMPTS = 2;
  *   already gone skips the ending.
  * - Only the operation's own target, in `terminating` or `terminated`, may
  *   take an exit as its own; nothing it takes counts against the crash
- *   budget. An exit while `reloading` is the new renderer crashing: the
- *   operation ends and the crash is judged like any other.
+ *   budget. Once a reload has been issued, including while waiting to
+ *   retry it, a renderer crash ends the operation and is judged normally.
  * - Every step is bounded: no reported exit within TERMINATE_MS (and the
  *   renderer still alive) fails; a reload that did not finish within
  *   RECOVER_LOAD_MS, or failed to load, is tried again after the delay, at
@@ -671,7 +671,8 @@ export class PageRecovery {
     } catch {
       /* The deadline below judges it. */
     }
-    if (this.op === op) this.arm(op, this.loadMs, () => this.reloadFailed(op));
+    if (this.op === op && op.state === "reloading")
+      this.arm(op, this.loadMs, () => this.reloadFailed(op));
   }
   /** The reload did not finish in time, or failed to load. */
   reloadFailed(op) {
@@ -681,7 +682,7 @@ export class PageRecovery {
       return;
     }
     if (op.tries < this.attempts) {
-      op.state = "terminated";
+      op.state = "waiting-retry";
       this.arm(op, this.reloadDelay, () => this.reloadFor(op));
       return;
     }

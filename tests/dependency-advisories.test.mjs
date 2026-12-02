@@ -40,6 +40,20 @@ test("every cross-spawn in the lockfile is a release with the batch-file fix", (
   );
 });
 
+test("the production tracker WebSocket dependency includes the auto-pong fix", () => {
+  const found = Object.entries(lock.packages)
+    .filter(
+      ([path, entry]) => /(^|\/)node_modules\/ws$/.test(path) && !entry.dev,
+    )
+    .map(([, entry]) => entry.version);
+  assert.ok(found.length > 0);
+  for (const v of found)
+    assert.ok(
+      v.startsWith("8.") && atLeast(v, "8.23.0"),
+      `ws ${v} predates the production fix for GHSA-37g9-w4hg-h9qr`,
+    );
+});
+
 /** Riwaq's own code, everything the app and the web edition ship. */
 function* ownFiles(dir) {
   for (const name of readdirSync(dir)) {
