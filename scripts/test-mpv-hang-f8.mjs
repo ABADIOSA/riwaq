@@ -4,8 +4,11 @@
 //
 // The hang: the test suspends the MPV process this viewing started
 // (NtSuspendProcess on a process it verified is Riwaq's MPV child), so its
-// window stops pumping messages; IsHungAppWindow reports it after about five
-// seconds and Riwaq's probe needs three samples two seconds apart. Bounded
+// window stops pumping messages and refuses the harness's WM_NULL. Riwaq's
+// probe asks IsHungAppWindow (three samples two seconds apart), which does
+// not count a thread suspended while idle in its message wait: Codex's run
+// saw no report, and round 4 measures why with
+// scripts/test-hang-signals-native.mjs. Bounded
 // by a separate 40 s watchdog holding the validated process handle. It also
 // releases MPV on a cleanup request or test disconnection.
 //
