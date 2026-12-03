@@ -40,12 +40,15 @@ import {
   mediaFixture,
   mpvNativeWindow,
   mpvPids,
+  mpvTopWindow,
   ownedWindowAnswers,
   pidOf,
+  rootAt,
   screenPoint,
   startViewing,
   until,
   windowHandles,
+  windowRect,
 } from "./native-fixture.mjs";
 
 const output = resolve(".cache/mpv-hang-f8");
@@ -98,6 +101,21 @@ const save = () =>
     JSON.stringify({ when: new Date().toISOString(), results }, null, 2),
   );
 
+async function returnToWindow(hwnd, points) {
+  if (foreground() === hwnd) return { sent: false, alreadyInFront: true };
+  const r = windowRect(hwnd);
+  for (const [x, y] of points) {
+    const at = {
+      x: Math.round(r.x + r.width * x),
+      y: Math.round(r.y + r.height * y),
+    };
+    if (rootAt(at) !== hwnd) continue;
+    const click = await clickAt(at, hwnd);
+    if (click.sent) return click;
+  }
+  return { sent: false, foreground: foreground() };
+}
+
 async function layout(separate) {
   const label = separate ? "separate" : "embedded";
   const out = { layout: label };
@@ -116,7 +134,39 @@ async function layout(separate) {
     });
     await call("install", { url: fixture.base + "/manifest.json" });
     const hud = await hudPage(app, main);
-    await startViewing(call, { separate });
+    await startViewing(call, { separate, hud: false });
+    const w = await windowHandles(app);
+    const electronPid = pidOf(w.main);
+    if (electronPid !== (await app.evaluate(() => process.pid)))
+      throw new Error(
+        "the HWND and Electron main process disagree on ownership",
+      );
+    const mpv = await until(
+      () => mpvPids(electronPid)[0],
+      "the owned MPV process",
+    );
+    out.mpvPid = mpv;
+    if (separate && ![w.hud, w.main].includes(foreground())) {
+      const top = await until(() => mpvTopWindow(mpv), "the owned MPV window");
+      out.returnClick = await returnToWindow(String(top), [
+        [0.2, 0.45],
+        [0.8, 0.45],
+        [0.5, 0.65],
+      ]);
+    } else if (!separate && foreground() !== w.hud) {
+      out.returnClick = await returnToWindow(w.main, [
+        [0.35, 0.015],
+        [0.55, 0.015],
+        [0.7, 0.035],
+        [0.25, 0.12],
+      ]);
+    }
+    await until(async () => {
+      const { controls } = await call("diagnostics");
+      return (
+        controls.ready && controls.visible && controls.covered === separate
+      );
+    }, "the HUD covers the viewing after ordinary native activation");
     await main.evaluate(() => {
       window.__notices = [];
       window.riwaq.on("notice", (n) =>
@@ -140,15 +190,6 @@ async function layout(separate) {
       return state.pause && Math.abs(state.position - 14) < 0.6 && state;
     }, "MPV paused at the test position");
     out.before = { pause: before.pause, position: before.position };
-    const w = await windowHandles(app);
-    const electronPid = pidOf(w.main);
-    if (electronPid !== (await app.evaluate(() => process.pid)))
-      throw new Error(
-        "the HWND and Electron main process disagree on ownership",
-      );
-    const [mpv] = mpvPids(electronPid);
-    out.mpvPid = mpv;
-    if (!mpv) throw new Error("no MPV child of Riwaq's main process");
     // The keyboard goes to the HUD: a real click on its title, with Windows
     // hit-testing the HUD first.
     const title = await screenPoint(
@@ -157,6 +198,7 @@ async function layout(separate) {
       hud.locator(".hud-title").first(),
     );
     const click = await clickAt(title, w.hud);
+    out.firstFocusHit = click.hit;
     out.hudFocused = await until(
       () => foreground() === w.hud,
       "the HUD has the keyboard",

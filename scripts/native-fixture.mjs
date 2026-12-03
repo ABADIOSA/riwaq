@@ -308,6 +308,9 @@ const scanOf = user32.func(
 const findApi = user32.func(
   "void * __stdcall FindWindowExW(void *parent, void *after, str16 cls, str16 title)",
 );
+const dialogItem = user32.func(
+  "void * __stdcall GetDlgItem(void *dialog, int id)",
+);
 export const kernel = kernel32;
 
 /** koffi 3 pointers are BigInt; handles travel as decimal strings. */
@@ -358,6 +361,9 @@ export const topmost = (h) => (exStyle(H(h), -20) & 0x8) !== 0;
 /** A message box (class #32770) by its exact title, or "0". */
 export const dialogWindow = (title) =>
   handleOf(findApi(null, null, "#32770", title));
+// Electron's TaskDialogIndirect assigns noLink custom buttons IDs 100 + index.
+export const dialogButton = (dialog, index) =>
+  handleOf(dialogItem(H(dialog), 100 + index));
 export function windowRect(h) {
   const r = {};
   rectApi(H(h), r);
@@ -394,12 +400,13 @@ const mouse = (flags) => {
   assert.equal(sendApi(1, input, input.length), 1, "Windows accepts input");
 };
 /** A real click at a physical point, only after hit-testing `expect`. */
-export async function clickAt(p, expect) {
+export async function clickAt(p, expect, { beforeHit } = {}) {
   assert.ok(expect && expect !== "0", "the expected HWND is required");
   cursorApi(p.x + 3, p.y);
   await delay(30);
   cursorApi(p.x, p.y);
   await delay(120);
+  await beforeHit?.();
   const hit = rootAt(p);
   if (hit !== String(expect)) return { sent: false, hit };
   mouse(2);

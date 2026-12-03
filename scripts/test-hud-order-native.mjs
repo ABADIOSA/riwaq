@@ -28,7 +28,7 @@
 //   HUD_ORDER_ONLY=separate node scripts/test-hud-order-native.mjs
 // A before run (cefea4d): run this script with the working directory in a
 // built checkout of that revision; it launches Riwaq from the working
-// directory, and the round-4 fields read null there.
+// directory, and pass --baseline for its missing round-4 diagnostics.
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -36,11 +36,13 @@ import {
   addonServer,
   clickAt,
   delay,
+  dialogButton,
   dialogWindow,
   foreground,
   foreignApp,
   hudPage,
   isIconic,
+  isVisible,
   launchRiwaq,
   loadPlaywright,
   mediaFixture,
@@ -63,6 +65,7 @@ import {
 const output = resolve(".cache/hud-order-native");
 mkdirSync(output, { recursive: true });
 const only = process.env.HUD_ORDER_ONLY;
+const baseline = process.argv.includes("--baseline");
 const playwright = loadPlaywright();
 const fixture = await addonServer(mediaFixture(join(output, "media")));
 const results = [];
@@ -75,6 +78,7 @@ const save = () =>
 /** Everything Windows says about the windows that matter, at one moment. */
 function observe(w, other, point) {
   const hit = point ? rootAt(point) : null;
+  const front = foreground();
   const name = (h) =>
     ({
       [w.main]: "riwaq-main",
@@ -84,8 +88,12 @@ function observe(w, other, point) {
     })[h] || (h === "0" ? "none" : "other");
   return {
     handles: { main: w.main, hud: w.hud, mpv: w.mpv, independent: other.hwnd },
-    foreground: name(foreground()),
+    foreground: name(front),
+    foregroundHwnd: front,
+    foregroundPid: pidOf(front),
+    hitHwnd: hit,
     hit: hit && name(hit),
+    hudVisible: w.hud ? isVisible(w.hud) : false,
     topmost: {
       hud: w.hud ? topmost(w.hud) : null,
       mpv: w.mpv ? topmost(w.mpv) : null,
@@ -130,6 +138,8 @@ async function mode(separate) {
     const controls = async () => {
       const c = (await call("diagnostics")).controls || {};
       return {
+        active: !!c.active,
+        separate: !!c.separate,
         visible: !!c.visible,
         topmost: c.topmost ?? null,
         ready: !!c.ready,
@@ -169,6 +179,7 @@ async function mode(separate) {
       height: Math.round(area.height * 0.4),
       topmost: separate,
     });
+    assert.equal(pidOf(other.hwnd), other.child.pid);
     const play = () => hud.getByTitle("تشغيل أو إيقاف مؤقت (Space)");
 
     /** The program in front by a real click on its own strip. */
@@ -181,13 +192,18 @@ async function mode(separate) {
     };
     const toOther = async () => {
       let click = await clickAt(other.strip, other.hwnd);
-      if (!click.sent) {
+      for (let retry = 0; !click.sent && retry < 5; retry++) {
         // Expose the fixture's activation strip when the overlapping viewer
         // is in front. Return it to the tested band before measuring a hit.
-        if (topmost(other.hwnd)) await setOtherTopmost(false);
-        await setOtherTopmost(true);
-        click = await clickAt(other.strip, other.hwnd);
-        if (!separate) await setOtherTopmost(false);
+        click = await clickAt(other.strip, other.hwnd, {
+          beforeHit: async () => {
+            if (topmost(other.hwnd)) await setOtherTopmost(false);
+            other.setTopmost(true);
+            for (let i = 0; i < 40 && rootAt(other.strip) !== other.hwnd; i++)
+              await delay(10);
+          },
+        });
+        if (!separate && topmost(other.hwnd)) await setOtherTopmost(false);
       }
       if (!click.sent)
         throw new Error(
@@ -206,7 +222,7 @@ async function mode(separate) {
       const samples = [];
       // Several of the HUD's 400 ms follow-ups pass while it is in front.
       for (let i = 0; i < cycles * 4; i++) {
-        samples.push(observe(w, other, other.press).hit);
+        samples.push(observe(w, other, other.press));
         await delay(100);
       }
       const seen = observe(w, other, other.press);
@@ -222,12 +238,22 @@ async function mode(separate) {
       const atHud = hudSpot ? observe(w, other, hudSpot).hit : null;
       step(name, {
         pass:
-          samples.every((h) => h === "independent") &&
+          samples.every(
+            (s) =>
+              s.hit === "independent" &&
+              s.foregroundHwnd === other.hwnd &&
+              s.foregroundPid === other.child.pid &&
+              (!state?.active ||
+                !state.separate ||
+                (!s.hudVisible && !s.topmost.hud)),
+          ) &&
           click.sent &&
           other.clicks === before + 1 &&
           seen.foreground === "independent" &&
-          (!separate ||
-            (state && !state.visible && state.reason === "other-front")),
+          (baseline || state?.front === "other") &&
+          (!state?.active ||
+            !state.separate ||
+            (!state.visible && (state.reason === "other-front" || baseline))),
         samples,
         ...seen,
         delivered: other.clicks - before,
@@ -310,6 +336,7 @@ async function mode(separate) {
       const title = `Riwaq round 4 question ${Date.now()}`;
       await app.evaluate(({ dialog }, text) => {
         globalThis.__round4Question = new AbortController();
+        globalThis.__round4Response = null;
         void dialog
           .showMessageBox({
             title: text,
@@ -319,6 +346,9 @@ async function mode(separate) {
             cancelId: 0,
             noLink: true,
             signal: globalThis.__round4Question.signal,
+          })
+          .then(({ response }) => {
+            globalThis.__round4Response = response;
           })
           .catch(() => {});
       }, title);
@@ -332,25 +362,55 @@ async function mode(separate) {
           "",
           3000,
         ).catch(() => "0");
-        if (found === "0") return { found: false };
+        if (found === "0" || pidOf(found) !== electronPid)
+          return { found: false };
         const r = windowRect(found);
         const centre = {
           x: r.x + Math.round(r.width / 2),
           y: r.y + Math.round(r.height / 2),
         };
         const seen = observe(w, other, centre);
+        const state = await controls();
+        const dialogTopmost = topmost(found);
+        const order = zOrder({
+          hud: w.hud,
+          mpv: w.mpv,
+          main: w.main,
+          independent: other.hwnd,
+          dialog: found,
+        });
+        const button = dialogButton(found, 0);
+        const buttonRect = button === "0" ? null : windowRect(button);
+        const buttonPoint = buttonRect && {
+          x: buttonRect.x + Math.round(buttonRect.width / 2),
+          y: buttonRect.y + Math.round(buttonRect.height / 2),
+        };
+        const buttonHit = buttonPoint ? rootAt(buttonPoint) : null;
+        const click =
+          buttonHit === found && (await clickAt(buttonPoint, found));
+        const delivered =
+          click &&
+          click.sent &&
+          (await until(
+            async () =>
+              (await app.evaluate(() => globalThis.__round4Response)) === 0,
+            "the native Wait button was delivered",
+            2000,
+          ).catch(() => false));
         return {
           found: true,
-          hit: rootAt(centre) === found ? "dialog" : seen.hit,
-          foreground: foreground() === found ? "dialog" : seen.foreground,
-          topmost: topmost(found),
-          order: zOrder({
-            hud: w.hud,
-            mpv: w.mpv,
-            main: w.main,
-            independent: other.hwnd,
-            dialog: found,
-          }),
+          dialogHwnd: found,
+          dialogPid: pidOf(found) || electronPid,
+          hit: seen.hitHwnd === found ? "dialog" : seen.hit,
+          foreground:
+            seen.foregroundHwnd === found ? "dialog" : seen.foreground,
+          foregroundHwnd: seen.foregroundHwnd,
+          hitHwnd: seen.hitHwnd,
+          buttonHit,
+          delivered: !!delivered,
+          controls: state,
+          topmost: dialogTopmost,
+          order,
         };
       } finally {
         await app.evaluate(() => globalThis.__round4Question?.abort());
@@ -407,23 +467,47 @@ async function mode(separate) {
         5000,
       ).catch(() => {});
       const before = await controls();
+      const foregroundBefore = foreground();
       const paused = (await snapshot()).pause;
-      await hud.reload();
-      const back = await until(
-        async () => {
-          const c = await controls();
-          return c.ready && c.visible && c.covered === separate && c;
-        },
-        "",
-        15000,
-      ).catch(() => null);
+      const transitions = [];
+      const started = Date.now();
+      const sample = () => {
+        const handle = foreground();
+        if (transitions.at(-1)?.hwnd !== handle)
+          transitions.push({
+            ms: Date.now() - started,
+            hwnd: handle,
+            pid: pidOf(handle),
+          });
+      };
+      sample();
+      const observer = setInterval(sample, 10);
+      const back = await hud
+        .reload()
+        .then(() =>
+          until(
+            async () => {
+              const c = await controls();
+              return c.ready && c.visible && c.covered === separate && c;
+            },
+            "",
+            15000,
+          ).catch(() => null),
+        )
+        .finally(() => {
+          sample();
+          clearInterval(observer);
+        });
       const fg = foreground();
       step("R1. reloaded while Riwaq is in front: the HUD returns by itself", {
         pass:
           !!back &&
+          foregroundBefore === String(w.hud) &&
           [String(w.hud), String(w.main)].includes(fg) &&
           (await snapshot()).pause === paused,
         controlsBefore: before,
+        foregroundBefore,
+        transitions,
         controlsAfter: back,
         ...observe(w, other, null),
         pauseKept: (await snapshot()).pause === paused,
@@ -434,11 +518,12 @@ async function mode(separate) {
     // (separate: withdrawn until Riwaq is in front again).
     await toOther();
     await hud.reload();
-    await until(
+    const readyAfterR2 = await until(
       async () => (await controls()).ready,
       "the reloaded HUD reported",
       15000,
-    ).catch(() => {});
+    ).catch(() => false);
+    step("R2. the reloaded renderer is ready", { pass: readyAfterR2 });
     await checkOther("R2. reloaded while another program is in front");
     await checkReturn("R2. back after the reload");
     // D1 (round 4): may a question about the main page be asked now? With
@@ -447,7 +532,7 @@ async function mode(separate) {
     {
       const c = await controls();
       step("D1. a recovery question waits while MPV's window covers", {
-        pass: c.recoveryMayAsk === !separate,
+        pass: baseline ? undefined : c.recoveryMayAsk === !separate,
         controls: c,
       });
       // Where a question of Riwaq's stands now. Inside Riwaq's window it
@@ -460,7 +545,9 @@ async function mode(separate) {
         separate
           ? "D2. (recorded) a question during a true-HDR viewing"
           : "D2. a question during the viewing is in front and takes the click",
-        separate ? { ...seen } : { pass: seen.hit === "dialog", ...seen },
+        separate
+          ? seen
+          : { pass: seen.hit === "dialog" && seen.delivered, ...seen },
       );
       if (!separate) await checkReturn("D2. after the question closed");
     }
@@ -534,15 +621,17 @@ async function mode(separate) {
         ...seen,
       });
     }
-    await call("playerCommand", { action: "stop" });
-    await delay(1500);
+    await call("stop");
+    await until(async () => !(await controls()).active, "playback stopped");
     w = await handles();
+    await toOther();
     await checkOther("12. viewing closed while another program is in front");
     // D3 (round 4): after the viewing, with another program in front, no
     // question may be asked; back in Riwaq's window by a real click, it may,
     // and it opens in front of everything and takes the click.
     {
       const away = await controls();
+      if (topmost(other.hwnd)) await setOtherTopmost(false);
       const r = windowRect(w.main);
       const spot = { x: r.x + 40, y: r.y + Math.round(r.height / 2) };
       const click = await clickAt(spot, w.main);
@@ -555,10 +644,11 @@ async function mode(separate) {
         "D3. after the viewing a question waits for Riwaq, then is in front",
         {
           pass:
-            away.recoveryMayAsk === false &&
+            (baseline || away.recoveryMayAsk === false) &&
             click.sent &&
-            home.recoveryMayAsk === true &&
-            seen.hit === "dialog",
+            (baseline || home.recoveryMayAsk === true) &&
+            seen.hit === "dialog" &&
+            seen.delivered,
           away: away.recoveryMayAsk,
           home: home.recoveryMayAsk,
           backClick: click.sent,

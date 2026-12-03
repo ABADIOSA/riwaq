@@ -15,6 +15,12 @@ import {
   nativeHudKey,
   restoreCursor,
 } from "./native-hud-input.mjs";
+import {
+  foreground,
+  rootAt,
+  screenPoint,
+  windowHandles,
+} from "./native-fixture.mjs";
 
 if (process.platform !== "win32")
   throw new Error("Run the native HUD test on Windows");
@@ -647,23 +653,48 @@ try {
         return controls.ready && controls.visible && !controls.covered;
       }, "the resumed renderer and embedded HUD finish the recovery transition");
       await hud.getByTitle("تصغير ومتابعة التصفح").waitFor();
+      const stop = hud.getByTitle("إيقاف المشاهدة");
       await hud.evaluate(() => {
         window.recoveryClicks = [];
-        document.addEventListener(
-          "click",
-          (event) =>
-            window.recoveryClicks.push(
-              event.target.closest("button")?.title || event.target.className,
-            ),
-          { capture: true, once: true },
-        );
+        for (const type of ["pointerdown", "pointerup", "click"])
+          document.addEventListener(
+            type,
+            (event) => {
+              window.recoveryClicks.push({
+                type,
+                target:
+                  event.target.closest("button")?.title ||
+                  event.target.className,
+              });
+            },
+            { capture: true, once: true },
+          );
       });
-      await hud.mouse.move(20, 20);
-      await hud.mouse.move(60, 60);
-      await nativeHudClick(app, hud, hud.getByTitle("إيقاف المشاهدة"));
+      await nativeHudHover(app, hud, stop);
+      const point = await screenPoint(app, hud, stop);
+      const beforeStop = {
+        handles: await windowHandles(app),
+        foreground: foreground(),
+        hit: rootAt(point),
+        controls: (await call("diagnostics")).controls,
+        domTarget: await stop.evaluate((button) => {
+          const bounds = button.getBoundingClientRect();
+          return (
+            document
+              .elementFromPoint(
+                bounds.left + bounds.width / 2,
+                bounds.top + bounds.height / 2,
+              )
+              ?.closest("button")?.title ?? null
+          );
+        }),
+      };
+      console.log(JSON.stringify({ beforeRecoveredStop: beforeStop }));
+      await nativeHudClick(app, hud, stop, 0.5, { arrange: false });
       console.log(
         JSON.stringify({
           recoveryClicks: await hud.evaluate(() => window.recoveryClicks),
+          foregroundAfter: foreground(),
         }),
       );
       await waitFor(

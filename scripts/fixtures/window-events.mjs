@@ -8,9 +8,8 @@
 // the given process ID: minimise start and end, show, hide and destroy of
 // its top-level windows, and one of its windows taking the foreground. Each
 // event carries Windows' own time and the time of the last input Windows
-// saw from anyone (GetLastInputInfo, a tick count only): a restore or close
-// with no input just before it came from a program, not from a press or a
-// key, though which program cannot be known from here. Events are delivered
+// saw in this session (GetLastInputInfo, a tick count only). The interval
+// gives context but cannot identify the action or its sender. Events are delivered
 // while this process pumps its queue, so `watchWindowEvents` pumps every
 // 50 ms until stopped.
 import koffi from "koffi";
@@ -57,11 +56,19 @@ export function idleMs() {
  * the hook, so the caller can record that events were not available.
  */
 export function watchWindowEvents(pid, onEvent) {
+  const knownTopLevel = new Set();
   const proc = koffi.register(
     (hook, event, hwnd, object, child, thread, time) => {
       // Windows only (OBJID_WINDOW, CHILDID_SELF), top-level ones only.
       if (!hwnd || object !== 0 || child !== 0) return;
-      if (ancestor(hwnd, 2) !== hwnd) return;
+      if (event === 0x8001) {
+        // Out-of-context delivery can follow destruction, when GetAncestor
+        // can no longer resolve a previously observed top-level window.
+        if (!knownTopLevel.delete(hwnd) && ancestor(hwnd, 2) !== hwnd) return;
+      } else {
+        if (ancestor(hwnd, 2) !== hwnd) return;
+        knownTopLevel.add(hwnd);
+      }
       try {
         onEvent({
           kind: NAMES[event] || `0x${event.toString(16)}`,

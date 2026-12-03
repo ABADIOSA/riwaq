@@ -6,8 +6,8 @@
 //
 // What this harness separates, each in its own field of the result:
 // - the process: its own `exit` event and a liveness check at every
-//   observation, and `harnessClosed`, set before this script ever closes
-//   Riwaq, so a clean exit it caused is never read as Riwaq's;
+//   observation, and `harnessClosed`, set only if this script sends a
+//   close request or terminates its own process;
 // - the window: exists, minimised, visible, and who has the foreground,
 //   read through Win32 only (no message is sent to Riwaq's windows);
 // - the DevTools connection: used only to set up and after the spell, one
@@ -21,8 +21,7 @@
 // - Windows' own events (round 4, scripts/fixtures/window-events.mjs): a
 //   WinEvent hook limited to Riwaq's process records minimise start/end,
 //   show, hide, destroy and Riwaq taking the foreground as they happen,
-//   each with how long Windows had seen no input from anyone; every
-//   harness action is logged before it is sent, and `classification`
+//   with the session input-idle interval. `classification`
 //   names what ended the run (`exit`, `unexpectedRestore`,
 //   `windowGoneBeforeHarnessClose`, `sleepGapMs`, DevTools failures while
 //   the process lived). Riwaq itself never sends WM_SYSCOMMAND.
@@ -147,7 +146,8 @@ child.on("exit", (code, signal) => {
   record();
 });
 const alive = () => {
-  if (result.process.exit) return false;
+  if (result.process.exit || child.exitCode !== null || child.signalCode)
+    return false;
   try {
     process.kill(child.pid, 0);
     return true;
@@ -239,8 +239,30 @@ async function firstInput(windows) {
   const selector = paused
     ? '[title="تشغيل أو إيقاف مؤقت (Space)"]'
     : "nav.riwaq-destinations > button:nth-of-type(2)";
+  const actionObserved = () =>
+    paused
+      ? evaluate(
+          `window.riwaq.call("hudSnapshot").then((s) => s.player.pause === false)`,
+          "hud",
+        )
+      : evaluate(
+          `document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-current") === "page"`,
+        );
+  if (await actionObserved())
+    throw new Error("the first-click action was already in effect");
   const box = await evaluate(
-    `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, dpr: devicePixelRatio }; })()`,
+    `(() => {
+      const target = document.querySelector(${JSON.stringify(selector)});
+      const r = target?.getBoundingClientRect();
+      if (!r?.width || !r.height) throw new Error("the first-click target is not laid out");
+      window.riwaqLongInput = [];
+      for (const type of ["pointerdown", "pointerup", "click"])
+        document.addEventListener(type, (event) => {
+          window.riwaqLongInput.push({ type, target: target.contains(event.target) });
+        }, { capture: true, once: true });
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      return { x, y, dpr: devicePixelRatio, domHit: target.contains(document.elementFromPoint(x, y)) };
+    })()`,
     kind,
   );
   const origin = clientOrigin(hwnd);
@@ -249,25 +271,22 @@ async function firstInput(windows) {
     y: Math.round(origin.y + box.y * box.dpr),
   };
   const began = performance.now();
+  const foregroundBefore = foreground();
   const click = await clickAt(point, hwnd);
-  const acted = await until(
-    () =>
-      paused
-        ? evaluate(
-            `window.riwaq.call("hudSnapshot").then((s) => s.player.pause === false)`,
-            "hud",
-          )
-        : evaluate(
-            `!!document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-current")`,
-          ),
-    "the first click acted",
-    10000,
-  ).catch(() => false);
+  const acted =
+    click.sent &&
+    (await until(actionObserved, "the first click acted", 10000).catch(
+      () => false,
+    ));
   return {
     target: paused ? "hud play" : "main Discover",
     hit: click.hit === hwnd ? kind : click.hit,
     sent: click.sent,
     acted: !!acted,
+    domHit: box.domHit,
+    foregroundBefore,
+    foregroundAfter: foreground(),
+    events: await evaluate("window.riwaqLongInput", kind).catch(() => null),
     ms: Math.round(performance.now() - began),
   };
 }
@@ -282,8 +301,24 @@ try {
     "the interface",
     30000,
   );
-  await evaluate(
-    `(() => { const b = [...document.querySelectorAll('dialog.first-run[open] button')].find((e) => e.textContent.trim() === 'الدخول مباشرة، أكمل لاحقاً'); b?.click(); return true; })()`,
+  if ((await call("init")).onboarding?.required) {
+    await until(
+      () =>
+        evaluate(`(() => {
+        const button = [...document.querySelectorAll('dialog.first-run[open] button')]
+          .find((element) => element.textContent.trim() === 'الدخول مباشرة، أكمل لاحقاً');
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`),
+      "the isolated first-run guide can be skipped",
+    );
+  }
+  await until(
+    async () =>
+      !(await call("init")).onboarding?.required &&
+      !(await evaluate("!!document.querySelector('dialog.first-run[open]')")),
+    "the isolated profile has completed the first-run guide",
   );
   if (mode !== "browse") {
     fixture = await addonServer(mediaFixture(join(output, "media")));
@@ -384,6 +419,7 @@ try {
   for (;;) {
     const now = { mono: performance.now(), wall: Date.now() };
     const exists = isWindow(windows.main);
+    const front = foreground();
     const o = {
       atMs: Math.round(now.mono - start.mono),
       wallMs: now.wall - start.wall,
@@ -393,9 +429,9 @@ try {
       visible: exists && isVisible(windows.main),
       idleMs: idleMs(),
       foreground:
-        foreground() === windows.main || windows.owned.includes(foreground())
+        front === windows.main || windows.owned.includes(front)
           ? "riwaq"
-          : other && foreground() === other.hwnd
+          : other && front === other.hwnd
             ? "independent"
             : "other",
     };
@@ -451,7 +487,11 @@ try {
       .then((d) => ({ active: d.controls.active, visible: d.controls.visible }))
       .catch((e) => ({ error: e.message }));
   result.pass =
+    result.windowEventsAvailable &&
+    !classify().unexpectedRestore &&
     !result.events.some((e) => e.kind.startsWith("unexpected")) &&
+    (!foreign ||
+      result.observations.every((o) => o.foreground === "independent")) &&
     result.firstInput.acted &&
     (mode === "browse" ||
       (result.pausedAfterRestore && result.viewing?.active === true));
@@ -476,6 +516,7 @@ try {
   }
   stopEvents();
   result.classification = classify();
+  if (result.classification.unexpectedRestore) result.pass = false;
   record();
   console.log(
     `${result.pass ? "PASS" : "FAIL"} ${mode}: held ${Math.round((result.heldMs || 0) / 1000)} s` +
@@ -503,11 +544,11 @@ function classify() {
     exit: !exit
       ? "not observed"
       : exit.afterHarnessClose
-        ? "after the harness closed it"
+        ? "after a harness close or termination request"
         : "without a harness close",
     exitCode: exit?.code ?? null,
-    // A restore before the harness asked for one, with the time since the
-    // last input anyone made: a long idle means a program sent it.
+    // An earlier restore and the session's input-idle interval are evidence
+    // of timing, without identifying who initiated the restore.
     unexpectedRestore:
       restored && (restoreAsked === null || restored.atMs < restoreAsked)
         ? { atMs: restored.atMs, idleMs: restored.idleMs }
