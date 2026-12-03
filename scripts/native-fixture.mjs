@@ -299,6 +299,9 @@ const postApi = user32.func(
 );
 const showApi = user32.func("bool __stdcall ShowWindow(void *h, int cmd)");
 const cursorApi = user32.func("bool __stdcall SetCursorPos(int x, int y)");
+const cursorPosition = user32.func(
+  "bool __stdcall GetCursorPos(_Out_ R3Point *point)",
+);
 const sendApi = user32.func(
   "uint32 __stdcall SendInput(uint32 n, void *input, int size)",
 );
@@ -407,13 +410,17 @@ export async function clickAt(p, expect, { beforeHit } = {}) {
   cursorApi(p.x, p.y);
   await delay(120);
   await beforeHit?.();
-  const hit = rootAt(p);
-  if (hit !== String(expect)) return { sent: false, hit };
+  const pointer = {};
+  if (!cursorPosition(pointer))
+    return { sent: false, hit: null, pointer: null };
+  const hit = rootAt(pointer);
+  if (pointer.x !== p.x || pointer.y !== p.y || hit !== String(expect))
+    return { sent: false, hit, pointer };
   mouse(2);
   await delay(70);
   mouse(4);
   await delay(200);
-  return { sent: true, hit };
+  return { sent: true, hit, pointer };
 }
 export async function keyPress(vk, expectedWindow, holdMs = 60) {
   if (!expectedWindow || foreground() !== expectedWindow) return false;

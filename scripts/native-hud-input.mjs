@@ -144,7 +144,14 @@ export async function nativeHudClick(
       w.moveTop();
     });
   }
-  const hit = root(at({ x: target.x, y: target.y }), 2);
+  const current = {};
+  assert.ok(position(current), "Windows reports the pointer position");
+  assert.deepEqual(
+    current,
+    { x: target.x, y: target.y },
+    "the pointer is still at the intended HUD control before sending input",
+  );
+  const hit = root(at(current), 2);
   assert.equal(
     String(hit),
     target.handle,

@@ -282,6 +282,7 @@ async function firstInput(windows) {
     target: paused ? "hud play" : "main Discover",
     hit: click.hit === hwnd ? kind : click.hit,
     sent: click.sent,
+    pointer: click.pointer,
     acted: !!acted,
     domHit: box.domHit,
     foregroundBefore,
