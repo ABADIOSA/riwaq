@@ -394,8 +394,14 @@ try {
       () => rootAt(other.strip) === other.hwnd,
       "the independent activation strip is reachable",
     );
-    const click = await clickAt(other.strip, other.hwnd);
-    if (!click.sent)
+    result.foreignActivation = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const click = await clickAt(other.strip, other.hwnd);
+      result.foreignActivation.push({ ...click, foreground: foreground() });
+      record();
+      if (click.sent && foreground() === other.hwnd) break;
+    }
+    if (!result.foreignActivation.some((click) => click.sent))
       throw new Error(
         "the independent window did not receive the activation click",
       );

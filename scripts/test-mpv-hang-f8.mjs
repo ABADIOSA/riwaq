@@ -213,6 +213,19 @@ async function layout(separate) {
     out.answeredBeforeSuspend = ownedWindowAnswers(mpvWindow, mpv);
     if (out.answeredBeforeSuspend !== true)
       throw new Error("the disposable MPV did not answer before suspension");
+    await app.evaluate(({ BrowserWindow }) => {
+      globalThis.riwaqF8Input = [];
+      const window = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().endsWith("#hud"),
+      );
+      window.webContents.prependListener(
+        "before-input-event",
+        (_event, input) => {
+          if (input.type === "keyDown" && input.key === "F8")
+            globalThis.riwaqF8Input.push(Date.now());
+        },
+      );
+    });
 
     // --- the hang ---------------------------------------------------------
     guard = suspension({ electronPid, mpv, mpvWindow, main: w.main, separate });
@@ -309,6 +322,18 @@ async function layout(separate) {
       effect?.at < release.at ? evidence : { delivered: false };
     out.f8AfterResume =
       effect?.at >= release.at ? evidence : { delivered: false };
+    const inputTimes = await within(
+      app.evaluate(() => globalThis.riwaqF8Input),
+      3000,
+    );
+    out.nativeF8 = Array.isArray(inputTimes)
+      ? inputTimes
+          .filter((at) => at >= pressed)
+          .map((at) => ({
+            ms: at - pressed,
+            duringSuspension: at < release.at,
+          }))
+      : null;
     const list = await notices();
     out.notices = Array.isArray(list)
       ? list.map((n) => ({ ms: n.at - began, text: n.text }))
@@ -344,15 +369,16 @@ async function layout(separate) {
       out.after?.active === true &&
       out.after.pause === true &&
       Math.abs(out.after.position - out.before.position) < 0.6;
-    out.verdict = !separate
-      ? out.f8DuringHang.delivered
-        ? "F8 reached Riwaq during the hang"
-        : out.f8AfterResume?.delivered
-          ? "F8 was handled only after MPV resumed"
-          : "F8 did not reach Riwaq"
-      : out.f8DuringHang.delivered
-        ? "control: F8 reached Riwaq"
-        : "control: F8 did not reach Riwaq";
+    if (out.f8DuringHang.delivered)
+      out.verdict = "F8 took effect during suspension";
+    else if (out.f8AfterResume.delivered)
+      out.verdict = "F8 took effect after resumption";
+    else if (out.nativeF8?.length)
+      out.verdict =
+        "F8 arrived at Electron without an observed recovery effect";
+    else
+      out.verdict =
+        "F8 was sent without observed Electron receipt or recovery effect";
     console.log(`${label}: ${out.verdict}`);
   } catch (error) {
     out.error = String(error?.stack || error);
@@ -382,4 +408,10 @@ try {
   save();
 }
 console.log(join(output, "result.json"));
-process.exitCode = results.some((r) => r.error) ? 1 : 0;
+process.exitCode =
+  results.length &&
+  results.every(
+    (r) => !r.error && r.f8DuringHang.delivered && r.pausedPositionPreserved,
+  )
+    ? 0
+    : 1;
