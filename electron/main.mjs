@@ -185,6 +185,7 @@ import {
   cleanInputReport,
   runPlacement,
 } from "../core/transition.mjs";
+import { ExitTrace } from "../core/exit-trace.mjs";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -548,10 +549,19 @@ async function serviceUp() {
 const errorLog = new ErrorLog();
 const logError = (where, error) =>
   errorLog.add(where, error, { home: homedir() });
+// Which path ended the process (core/exit-trace.mjs), on disk only for
+// native verification runs (RIWAQ_EXIT_TRACE=1): the record of the last run
+// is read at start, and this run's is written as paths run. Elsewhere every
+// call below is a no-op.
+const exitTraceOn = process.env.RIWAQ_EXIT_TRACE === "1";
+let exitTrace = null;
+const exitNote = (reason) => exitTrace?.note(reason);
+const exitMark = (kind) => exitTrace?.mark(kind);
 process.on("unhandledRejection", (error) => logError("main:promise", error));
-process.on("uncaughtExceptionMonitor", (error) =>
-  logError("main:crash", error),
-);
+process.on("uncaughtExceptionMonitor", (error) => {
+  logError("main:crash", error);
+  exitNote("uncaught");
+});
 // The last full diagnostic, kept in main for copying and saving.
 let lastDiagnosis = null;
 // Playable sources per title in ranked order, for automatic failover.
@@ -769,6 +779,27 @@ const inputTrace =
   process.platform === "win32" && process.env.RIWAQ_INPUT_TRACE === "1";
 const nativeInput = new NativeInputCounts();
 let hudInput = null;
+function startExitTrace() {
+  if (!exitTraceOn || exitTrace) return;
+  try {
+    const dir = join(app.getPath("userData"), "logs");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "exit-trace.json");
+    let last = null;
+    try {
+      last = readFileSync(file, "utf8").slice(0, 16384);
+    } catch {
+      last = null;
+    }
+    exitTrace = new ExitTrace({
+      version: app.getVersion(),
+      save: (text) => writeFileSync(file, text),
+    });
+    exitTrace.begin(last);
+  } catch (error) {
+    logError("exit-trace", error);
+  }
+}
 // The main page's crash and hang recovery (electron/page-recovery.mjs),
 // made with the window; shut down first thing when Riwaq begins to quit.
 let pageRecovery = null;
@@ -1945,6 +1976,9 @@ function controlsState() {
       trace: inputTrace,
     },
     transitions: transitions.summary(),
+    // Native verification runs only (RIWAQ_EXIT_TRACE=1): how the last run
+    // ended and this run's record so far (core/exit-trace.mjs).
+    exitTrace: exitTrace ? exitTrace.summary() : null,
   };
 }
 async function diagnostics() {
@@ -2297,12 +2331,16 @@ const methods = {
     if (a?.action === "minimize") window.minimize();
     else if (a?.action === "maximize")
       window.isMaximized() ? window.unmaximize() : window.maximize();
-    else if (a?.action === "close") window.close();
+    else if (a?.action === "close") {
+      exitNote("close-button");
+      window.close();
+    }
     return windowState();
   },
   windowDrag,
   // A frame change needs a new window; the usual shutdown path saves first.
   relaunch: () => {
+    exitNote("relaunch");
     app.relaunch();
     app.quit();
     return true;
@@ -3170,7 +3208,10 @@ const methods = {
     await client.integrations.settle(3000);
     client.persist();
     const started = await client.updates.install();
-    if (started) app.quit();
+    if (started) {
+      exitNote("update-install");
+      app.quit();
+    }
     return started;
   },
   openUpdate: async () => {
@@ -3535,6 +3576,7 @@ app
   .whenReady()
   .then(async () => {
     mkdirSync(app.getPath("userData"), { recursive: true });
+    startExitTrace();
     try {
       client = new Client({
         load,
@@ -3570,6 +3612,7 @@ app
       // held them (sixth pass, V1): their removal is durable, so they go.
       offline.sweep().catch((error) => logError("offline", error));
     } catch (error) {
+      exitNote("startup-failed");
       dialog.showErrorBox("Riwaq", error.message);
       app.exit(1);
     }
@@ -3674,9 +3717,12 @@ app
         },
       });
       window.on("query-session-end", () => {
+        exitNote("query-session-end");
         client.updates.sessionEnding = true;
       });
+      window.on("session-end", () => exitNote("session-end"));
       powerMonitor.on("shutdown", () => {
+        exitNote("power-shutdown");
         client.updates.sessionEnding = true;
       });
       // Sleep and the lock screen (issue #162): recorded for the diagnostic;
@@ -3685,19 +3731,23 @@ app
       // sleep never joins one taken after it (core/window-life.mjs).
       powerMonitor.on("suspend", () => {
         lifeLog.add("suspend");
+        exitMark("suspend");
         player?.interruptHang();
       });
       powerMonitor.on("lock-screen", () => {
         lifeLog.add("lock");
+        exitMark("lock");
         player?.interruptHang();
       });
       powerMonitor.on("resume", () => {
         lifeLog.add("resume");
+        exitMark("resume");
         player?.interruptHang();
         windowPasses.kick("resume");
       });
       powerMonitor.on("unlock-screen", () => {
         lifeLog.add("unlock");
+        exitMark("unlock");
         player?.interruptHang();
         windowPasses.kick("unlock");
       });
@@ -3739,6 +3789,7 @@ app
         lifeLog.add("restore");
         player?.interruptHang();
         windowPasses.kick("restore");
+        exitMark("restore");
         restoreProbe.run().catch(() => {});
       });
       window.on("show", () => windowPasses.kick("show"));
@@ -3756,9 +3807,13 @@ app
         // own on-top window covers the screen (core/window-life.mjs
         // mayAskNow): the question would open beneath it.
         foreground: recoveryMayAsk,
-        log: (kind, data) => lifeLog.add(kind, data),
+        log: (kind, data) => {
+          if (kind === "renderer-gone") exitNote("renderer-gone");
+          return lifeLog.add(kind, data);
+        },
         logError,
         relaunch: () => {
+          exitNote("relaunch");
           app.relaunch();
           app.quit();
         },
@@ -4113,6 +4168,7 @@ app
         lifeLog.add("minimize");
         player?.interruptHang();
         windowPasses.cancel();
+        exitMark("minimize");
         windowDrag({ phase: "end" });
         // Windows has hidden the HUD with its owner, and will show it again
         // on restore if main had shown it (core/window-life.mjs HudKeeper).
@@ -4129,8 +4185,24 @@ app
         new URL("../dist/index.html", import.meta.url),
       );
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      // With the exit trace on (native runs only), how Win32 asked the
+      // window to close: SC_CLOSE (title bar, Alt+F4, the taskbar) or a
+      // bare WM_CLOSE. Electron runs a hook's script inside the window
+      // procedure, which is why this is off by default.
+      if (exitTraceOn && process.platform === "win32") {
+        window.hookWindowMessage(0x0010, () => exitNote("wm-close"));
+        window.hookWindowMessage(0x0112, (wParam) => {
+          try {
+            if ((wParam.readUInt32LE(0) & 0xfff0) === 0xf060)
+              exitNote("sys-close");
+          } catch {
+            /* A diagnostic never stops the window. */
+          }
+        });
+      }
       window.on("close", () => {
         playbackRequest.cancel();
+        exitNote("window-close");
         // Closing the main window quits Riwaq (window-all-closed): the HUD
         // it owns is withdrawn, never shown or handed the foreground again.
         hudClosing = true;
@@ -4188,6 +4260,7 @@ app
         "Riwaq",
         `${t("تعذّر بدء التطبيق.")} ${cleanError(error)}`,
       );
+    exitNote("startup-failed");
     app.exit(1);
   });
 function cleanError(error) {
@@ -4212,12 +4285,14 @@ app.on("child-process-gone", (_event, details) => {
 });
 let closing = false;
 app.on("will-quit", () => {
+  exitTrace?.end();
   cursorGate.release();
   client?.usage.stop();
   thumbnails?.reset();
   globalShortcut.unregisterAll();
 });
 app.on("before-quit", (event) => {
+  exitNote("before-quit");
   playbackRequest.cancel();
   // No reload of the page and no question about it while quitting, however
   // long the player, downloads and the account take to settle.

@@ -146,6 +146,9 @@ base = "http://127.0.0.1:" + server.address().port;
 const env = {
   ...process.env,
   RIWAQ_DATA_DIR: join(output, "profile-" + Date.now()),
+  // Round 5: count the HUD window's own native input messages, so a lost
+  // first click after F8 says at which layer it stopped (diagnostic only).
+  RIWAQ_INPUT_TRACE: "1",
 };
 delete env.RIWAQ_SMOKE;
 delete env.ELECTRON_RUN_AS_NODE;
