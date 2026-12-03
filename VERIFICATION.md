@@ -1,5 +1,120 @@
 # Verification — Riwaq
 
+## 2026-12-03 — 0.58.0 Beta, remediation round 5 after Codex's fifth review (Claude): transitions, quiet MPV starts, Riwaq's dialogs over MPV; Linux, real Electron on Linux and Chromium green; Windows gates not run (GO for independent review only, NO-GO for release)
+
+[PR #164](https://github.com/ABADIOSA/riwaq/pull/164), `claude/inspiring-edison-cyfo7h`, built on `8f484370423b6247aee715db11b4e0bad07cc9d5` (tree `c821bc048c128518243d8270ded1bc9b761943ca`), which matched the brief. Codex's fixtures `caef540` and the qualified runtime `7d18d6e` are ancestors. The last behavioural commit is `0d2c837f4a79062c4da61503c97e7c7a89fd88ce` (tree `d9f25338cf1f521f3228839a19d0fb463f7ae97c`). The final implementation commit is `c02a94ff76ec1101126de260e6e70e229b971f89` (tree `c47de5ec0c89a34b5f914bc5548043ee4b9fb839`): privacy 1.5. The commit above it adds only documentation:
+
+- this record and CLAUDE.md;
+- the Arabic [result](docs/Riwaq-v0.58.0-Claude-Remediation-Round5-Result-AR.md) and [handoff](docs/Riwaq-v0.58.0-Codex-Round6-Verification-Handoff-AR.md);
+- `docs/release-0.58/round5/`.
+
+**Commits.** Each commit passed `npm test` on its own.
+
+| Commit | Change |
+| --- | --- |
+| `ef4ae70` | Numbered placements (`core/transition.mjs` `runPlacement`). The foreground is read again right before `hud.focus()` and the handoff, with Windows' answer logged. Adds the transition log and the HUD page's passive input counters. |
+| `19bec2d` | F8 in the separate layout makes a new HUD before the compatibility restart. |
+| `c96d5c6` | Quiet separate starts (`mpvMayActivate`, `showQuietly`, `showMpvQuietly`). Scenario 12 becomes a matrix. |
+| `a96b939` | Riwaq's own dialogs are lifted above MPV's on-top window (`dialogLift`, `dialogTopmost`). Adds D4. |
+| `9f08db8` | Exit trace behind `RIWAQ_EXIT_TRACE=1`, and layered first input in the long-run harness. |
+| `0d2c837` | The background start and first click after return in the order model. |
+| `c02a94f` | Privacy 1.5. |
+
+**Unchanged paths.**
+
+- `package.json` and `package-lock.json` (`ws@8.23.0`, `cross-spawn@7.1.2`, WebTorrent 3.0.21).
+- `assets/`, `web/`, `server/`.
+- `electron/page-recovery.mjs`, `PageRecovery`, `MpvHangProbe`.
+- The store.
+
+`src/` changes only by the passive input probe.
+
+**Environment.** Linux container, Node 24.22.3, npm 11.19.1, Electron 44.9.3 (Linux) under Xvfb, Playwright's Chromium. No Windows, DPAPI, MPV, GPU or HDR.
+
+### P1, F8 (separate → embedded)
+
+**Not proven.** The HUD that lost the first Stop click was the first generation. The harness had frozen it in the debugger and resumed it. Every new viewing gets a fresh HUD, and there the first click works on Windows.
+
+**Fix.** F8 now closes the HUD (`recover`, handing the foreground to the main window first if the HUD held it) and makes a new one. The restart is unchanged: same position, pause, speed, tracks, volume and mute; compatibility for this viewing only; the saved HDR choice untouched.
+
+**Diagnosis if it fails again.** The focus outcome, the HUD window's native messages (`RIWAQ_INPUT_TRACE=1`) and the page's counters say where the click stopped.
+
+### P1, background theft (scenario 12)
+
+**Cause, from MPV 0.41.0's source.** The window is created hidden. At its first configuration it is put topmost without activation, then `ShowWindow(SW_SHOW)`, which activates. `--focus-on` is macOS-only.
+
+**Fix.** The foreground is read as the start is asked for and again before the spawn. Unless Riwaq (main, HUD or MPV) is in front at both, MPV is spawned with `windowsHide`. After its idle reply, before the load, Riwaq shows the window with `SW_SHOWNA`. `--ontop` stays (the owner's decision).
+
+**Unverified assumption.** STARTUPINFO turns MPV's first show into SW_HIDE. The log's `mpv-shown: visible` would falsify it. The model reproduces the theft against the round-4 start and its absence with the quiet start.
+
+**Known gap.** A viewer who leaves after the second read and before MPV's first show (row 12f).
+
+### P2, dialogs
+
+**Fix.** A window of Riwaq's own process in front, not owned by the HUD, while MPV's separate window covers the screen:
+
+- is lifted into the topmost band without activation;
+- is held there at each 400 ms follow;
+- is returned below the window in front when it leaves the front, the cover ends or Riwaq quits.
+
+Another program's window is never moved. A dialog open before a separate viewing starts makes the start quiet (front `riwaq`) and is then lifted.
+
+**Unchanged.** The recovery question's deferral (`mayAskNow`). The verified recovery path, which used an injected `unresponsive` event, not one Chromium emitted.
+
+### Long runs and exits
+
+**Unresolved.** Neither the lost input after an hour nor the clean exits is resolved, and nothing is attributed. `idleMs` is not a cause.
+
+**Exit trace.** It names the quit path: Riwaq's button, `SC_CLOSE`, a bare `WM_CLOSE`, the session ending, an update, a relaunch, the page's renderer, an uncaught exception. A run that never reached `will-quit` is "unseen". It is on disk only with `RIWAQ_EXIT_TRACE=1`.
+
+**Harness.** It reports the first click after the spell by layer.
+
+Sleep and lock were not performed.
+
+### MPV hang probe
+
+Unchanged and diagnostic only. The positive branch of `restartHung` is unverified on a real MPV.
+
+### Results on Node 24.22.3 against `0d2c837`
+
+- **Passed.**
+  - `npm ci`. npm 11 held the native modules' install scripts, so Electron's downloader ran explicitly.
+  - `npm test`: 1,568 tests, 1,567 pass, 0 fail, 1 skip (the Windows file-sharing-flag case). Same result again on `c02a94f`.
+  - `npm run check`, `npm run build`, `npm run build:web`, on `0d2c837` and again on `c02a94f`.
+  - The round-5, model and recovery files (`transition`, `quiet-start`, `exit-trace`, `hud-order`, `hud-lifecycle`, `page-recovery`, `hud`): 110/110. This includes the model's "before" cases: MPV's theft with the round-4 start, and Riwaq's dialog under MPV's window.
+  - All 14 Chromium suites:
+    - `test-ui-chapters`: 23/23
+    - `test-hud-keys`: OK
+    - `test-ui-feedback`: 26/26
+    - `test-ui-brand-glass`: 28/28
+    - `test-ui-browse`: 39/39
+    - `test-ui-beta`: 20/20
+    - `test-ui-nav-top`: 54/54
+    - `test-web`: passed
+    - `test-ui-overhaul`: 17/17
+    - `test-ui-review155`: 20/20
+    - `test-ui-review155-round2`: 16/16
+    - `test-web-durability`: 35/35
+    - `test-downloads-quality`: 46 PASS, with `RIWAQ_PLAYWRIGHT` set
+    - `test-smoke-ui`: 8 stages
+  - `tests/page-recovery.test.mjs`: 41/41.
+  - `scripts/test-page-recovery-native.mjs` under Xvfb: 8/8 required PASS, `native-hang-dialog` N/A on Linux. Its source fingerprints match `0d2c837`. This is Linux evidence, not Windows acceptance.
+- **Unchanged.** `npm audit --omit=dev`: 4 high, all the inherited `ip` chain through WebTorrent, 0 critical. `--force` not applied.
+- **Working tree.** Clean before and after the matrix.
+- **Evidence.** `docs/release-0.58/round5/`.
+
+### Not run here (Environment-blocked: no Windows)
+
+- `scripts/test-player-hud.mjs` (F8).
+- `scripts/test-hud-order-native.mjs`, both layouts: scenario 12a–12g, D2 and D4, R1 and R2. Before on `7d18d6e`, after on the final commit.
+- `scripts/test-minimize-restore.mjs`.
+- `scripts/test-page-recovery-native.mjs` on Windows.
+- `scripts/test-mpv-hang-f8.mjs`.
+- `scripts/test-long-minimized.mjs`, with sleep/resume and lock/unlock on an isolated machine only.
+- The native smoke, `npm run package`, `scripts/test-packaged.mjs`.
+
+No finding is resolved until Codex's native run.
+
 ## 2026-12-03 — Round 5 independent Windows qualification of 0.58.0 Beta (NO-GO)
 
 [PR #164](https://github.com/ABADIOSA/riwaq/pull/164), `claude/inspiring-edison-cyfo7h`. Qualified runtime from `7d18d6e3e4e06de489a526978ecc7d5239d2e4b2`, tree `1f51bb0839fbb6ad541fa1772059e41f6d82b6d1`, built independently beside baseline `cefea4d7205446754326ff67634c65ad9624ee46`. The Windows fixture commits are `b4b59bb`, `fccbf82` and `caef540b37872b7d069d9d3296811300f42439fd` (fixture tree `09b4332af7af50a12a7650816ee196efa9c453e6`). The archive records the verified remote branch head, PR head and tree. [Arabic report](docs/Riwaq-v0.58.0-Codex-Round5-Independent-Review-AR.md) · [Remediation handoff](docs/Riwaq-v0.58.0-Claude-Remediation-Round5-AR.md)

@@ -1,0 +1,68 @@
+# Round 5 verification matrix, Linux container (no Windows)
+# Node 24.22.3 / npm 11.19.1 (/opt/node24), Electron 44.9.3 (Linux) under Xvfb, Playwright Chromium
+# One line per step: exit code and seconds; then the last result line of each log.
+
+node v24.22.3 npm 11.19.1 head 0d2c837f4a79062c4da61503c97e7c7a89fd88ce tree d9f25338cf1f521f3228839a19d0fb463f7ae97c dirty=0
+npm-ci exit=0 secs=7
+npm-test exit=0 secs=33
+npm-check exit=0 secs=7
+npm-build exit=0 secs=1
+npm-build-web exit=0 secs=1
+test-ui-chapters exit=0 secs=23
+test-hud-keys exit=0 secs=7
+test-ui-feedback exit=0 secs=78
+test-ui-brand-glass exit=0 secs=44
+test-ui-browse exit=0 secs=51
+test-ui-beta exit=0 secs=55
+test-ui-nav-top exit=0 secs=55
+test-web exit=0 secs=53
+test-ui-overhaul exit=0 secs=33
+test-ui-review155 exit=0 secs=89
+test-ui-review155-round2 exit=0 secs=51
+test-web-durability exit=0 secs=12
+test-downloads-quality exit=0 secs=6
+test-smoke-ui exit=0 secs=4
+electron-install exit=0 secs=5
+recovery-native exit=0 secs=30
+page-recovery-unit exit=0 secs=0
+npm-audit exit=1 secs=1
+dirty-after=0
+DONE
+
+npm-ci: npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+npm-test: ℹ duration_ms 33227.774784
+npm-check: All matched files use Prettier code style!
+npm-build: ✓ built in 379ms
+npm-build-web: ✓ built in 410ms
+test-ui-chapters: 23/23 passed
+test-hud-keys: HUD keyboard: OK
+test-ui-feedback: 26/26 passed · evidence in <repo>/.cache/ui-feedback
+test-ui-brand-glass: 28/28 passed
+test-ui-browse: 39/39 passed · evidence in <repo>/.cache/ui-rebuild/after
+test-ui-beta: 20/20 passed · evidence in <repo>/.cache/ui-beta
+test-ui-nav-top: 54/54 passed
+test-web: Web smoke passed. Screenshots in <repo>/.cache/web-smoke
+test-ui-overhaul: 17/17 passed
+test-ui-review155: 20/20 passed · evidence in <repo>/.cache/ui-review155
+test-ui-review155-round2: 16/16 passed
+test-web-durability: 35/35 passed (Chromium 158.0.8127.36)
+test-downloads-quality: PASS en: artwork retries while the download stays ready
+test-smoke-ui: }
+recovery-native: <repo>/.cache/recovery-native/candidate-linux.json
+npm-audit:   npm audit fix --force
+npm-test counts: ℹ tests 1568 ℹ pass 1567 ℹ fail 0 ℹ skipped 1 
+page-recovery-unit: ℹ tests 41 ℹ pass 41 ℹ fail 0 
+
+# Notes
+# - test-downloads-quality ran with RIWAQ_PLAYWRIGHT=/opt/node-tools/node_modules/playwright: 46 PASS, 0 FAIL.
+# - test-smoke-ui: 8 stages "passed", 0 "failed" in its JSON report.
+# - recovery-native: 8 required PASS, native-hang-dialog N/A (not produced on Linux); the JSON's
+#   source fingerprints equal 0d2c837's blobs of electron/page-recovery.mjs (61859bb) and core/window-life.mjs (6be7ed9).
+# - npm-audit exits 1 whenever it lists an entry; the 4 entries are the inherited ip chain; --force not applied.
+# - npm ci on npm 11 held the native modules' install scripts; electron-install ran Electron's downloader.
+
+# After the privacy 1.5 commit (c02a94f, tree c47de5e), on the same Node 24:
+npm-test ℹ tests 1568 ℹ pass 1567 ℹ fail 0 ℹ skipped 1 
+npm-check All matched files use Prettier code style!
+npm-build exit=0
+npm-build-web exit=0
