@@ -182,6 +182,15 @@ test("mpvMayActivate: MPV's window may take the foreground only from Riwaq's own
     assert.equal(mpvMayActivate(front), true, front);
   for (const front of ["other", "riwaq", "none", undefined, ""])
     assert.equal(mpvMayActivate(front), false, String(front));
+  // Read again right before the spawn: a viewer who moved to another
+  // program (or a dialog of Riwaq's that came up) meanwhile gets a quiet
+  // start; the old MPV's exit leaving nothing in front keeps the answer.
+  assert.equal(mpvMayActivate("mpv", "none"), true);
+  assert.equal(mpvMayActivate("hud", "main"), true);
+  assert.equal(mpvMayActivate("main", "other"), false);
+  assert.equal(mpvMayActivate("mpv", "riwaq"), false);
+  assert.equal(mpvMayActivate("other", "main"), false);
+  assert.equal(mpvMayActivate("none", "main"), false);
 });
 
 test("dialogLift: Riwaq's own dialog is above MPV's on-top window exactly while it holds the foreground and that window covers the screen", () => {

@@ -102,7 +102,9 @@ let mpvWindow = null;
  * MPV's own top-level window for true HDR (core/player-tuning.mjs
  * separateWindow), matched by its process: MPV registers the window class
  * "mpv". Returns its client area in physical screen pixels, or null. Only
- * read here; Riwaq never moves or styles another program's window.
+ * read here; Riwaq never moves or styles another program's window. The one
+ * write to MPV's window, `showMpvQuietly`, shows Riwaq's own MPV without
+ * activation at a quiet start (as `syncChild` shows the embedded one).
  */
 export function processWindow(pid) {
   if (!pid) return null;
@@ -134,6 +136,24 @@ export function processWindow(pid) {
     // For core/window-life.mjs frontRole: this viewing's MPV window, by value.
     handle: BigInt(mpvWindow),
   };
+}
+
+/**
+ * A quiet start (core/transition.mjs mpvMayActivate, electron/player.mjs
+ * showQuietly): MPV was spawned with its first ShowWindow turned into
+ * SW_HIDE (STARTUPINFO, Node's `windowsHide`), so its window exists but is
+ * hidden. Riwaq shows it with SW_SHOWNA before the file is loaded; MPV then
+ * finds it visible (w32_common.c update_window_state) and does not call
+ * ShowWindow(SW_SHOW) again, which would activate it. Returns "shown",
+ * "visible" (already shown), "minimized" or "missing".
+ */
+export function showMpvQuietly(pid) {
+  const native = processWindow(pid);
+  if (!native) return "missing";
+  if (native.visible) return "visible";
+  if (native.minimized) return "minimized";
+  showAsync(mpvWindow, 8); // SW_SHOWNA
+  return "shown";
 }
 
 export class VideoHost {

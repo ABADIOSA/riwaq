@@ -140,6 +140,7 @@ import {
   foregroundWindow,
   handleOf,
   processWindow,
+  showMpvQuietly,
   showSystemCursor,
 } from "./video-host.mjs";
 import { announcementLink } from "../core/announcements.mjs";
@@ -1087,7 +1088,11 @@ function handFront() {
 }
 /** Over MPV's own window, the HUD follows who is in front (hudPolicy). */
 function followFront() {
-  if (player?.state.active && player.state.separate) placeHud();
+  if (!player?.state.active || !player.state.separate) return;
+  // A quietly started MPV window that MPV made late (or hid) is shown
+  // without activation (electron/player.mjs keepShown).
+  player.keepShown();
+  placeHud();
 }
 /**
  * MPV's own true-HDR window as Win32 reports it (client area in physical
@@ -3719,6 +3724,21 @@ app
         onEscape: () => {
           if (window.isFullScreen()) window.setFullScreen(false);
         },
+        // MPV's own window (0.58 round 5): who is in front at a start, a
+        // quiet start's window shown without activation, and the steps in
+        // the transition log. Windows only; elsewhere MPV starts as before.
+        windowFront:
+          process.platform === "win32"
+            ? () => hudFront(separateNative())
+            : null,
+        showWindow:
+          process.platform === "win32" ? (pid) => showMpvQuietly(pid) : null,
+        onWindow: (info) =>
+          transitions.add(info.kind, {
+            ...info,
+            hud: hudGeneration,
+            view: player?.startToken || 0,
+          }),
         onState: (s) => {
           if (!s.active && offline) offline.playing = "";
           // A new viewing, or the mini player opening or closing, decides the

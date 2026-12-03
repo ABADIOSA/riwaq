@@ -15,6 +15,7 @@ import {
 import { seekAmount } from "../core/hotkeys.mjs";
 import { SurfaceWatch } from "../core/surface.mjs";
 import { MpvHangProbe } from "../core/window-life.mjs";
+import { mpvMayActivate } from "../core/transition.mjs";
 import {
   restartCommands,
   restartPoint,
@@ -250,6 +251,10 @@ export function cancelledStart(message = "بدأ تشغيل مصدر آخر") {
   return error;
 }
 export const LOAD_REPLY_MS = 20000;
+// A quiet start waits for MPV's idle window as long as a load would, then
+// looks for the window this many times, 100 ms apart.
+export const QUIET_REPLY_MS = LOAD_REPLY_MS;
+export const QUIET_SHOW_TRIES = 20;
 
 /** How often a change of position alone reaches the interface. */
 export const POSITION_MS = 250;
@@ -330,9 +335,22 @@ export class Player {
     shaderLibrary,
     spawnProcess = spawn,
     connectSocket = (pipe) => net.createConnection(pipe),
+    // MPV's own window (the separate layout) on Windows (0.58 round 5):
+    // who is in front (core/window-life.mjs frontRole), showing a quietly
+    // started MPV's window without activation (electron/video-host.mjs
+    // showMpvQuietly), and the transition log. Absent elsewhere.
+    windowFront = null,
+    showWindow = null,
+    onWindow = null,
   }) {
     this.spawnProcess = spawnProcess;
     this.connectSocket = connectSocket;
+    this.windowFront = windowFront;
+    this.showWindow = showWindow;
+    this.onWindow = onWindow;
+    // The MPV started quietly, once its window may be shown (keepShown).
+    this.quietChild = null;
+    this.quietReady = null;
     // Corrections to MPV's window inside the surface (core/surface.mjs).
     this.surfaceWatch = new SurfaceWatch();
     // Whether MPV's window thread stopped pumping, reported only (issue
@@ -402,6 +420,10 @@ export class Player {
     // pick while failover or autoplay starts one) both wait on the same old
     // MPV, and only the newest may spawn, or the older one would keep
     // playing into the surface with nothing owning it.
+    // Who is in front as the start is asked for, before the old MPV goes
+    // (its window still counts as Riwaq's): MPV's own window may take the
+    // foreground only from Riwaq (core/transition.mjs mpvMayActivate).
+    const frontAtRequest = separate ? this.front() : null;
     const token = (this.startToken = (this.startToken || 0) + 1);
     await this.stop({ cancelStart: false });
     if (token !== this.startToken) throw cancelledStart();
@@ -505,6 +527,24 @@ export class Player {
     // MPV creates its window at the surface's size of the moment: give the
     // hidden surface its size first, so that window never starts at 1×1.
     if (!separate) this.host?.prepare?.();
+    // A quiet start (0.58 round 5): MPV's own window, shown by MPV with
+    // ShowWindow(SW_SHOW) at its first configuration, would take the
+    // foreground from another program when a viewing is replaced behind it
+    // (autoplay, a failover, a reconnect). MPV 0.41.0 has no option against
+    // that on Windows. Unless Riwaq is in front, MPV starts with its first
+    // ShowWindow turned into SW_HIDE (STARTUPINFO, `windowsHide`), and
+    // Riwaq shows its window without activation before the file loads
+    // (showQuietly). The front is read again here, right before the spawn.
+    // Where the front cannot be read (not Windows, a failed read), MPV
+    // starts as before.
+    const frontAtSpawn = separate ? this.front() : null;
+    const quiet =
+      separate &&
+      frontAtRequest !== null &&
+      frontAtSpawn !== null &&
+      !!this.showWindow &&
+      !mpvMayActivate(frontAtRequest, frontAtSpawn);
+    this.quietReady = null;
     const child = this.spawnProcess(
       executable,
       playerArgs({
@@ -527,10 +567,20 @@ export class Player {
         shaders: glsl.files,
       }),
       // MPV is a GUI process. SW_HIDE can also hide its child video window;
-      // the host owns visibility of embedded playback.
-      { windowsHide: false, stdio: "ignore", shell: false },
+      // the host owns visibility of embedded playback. Only a quiet start of
+      // MPV's own window passes it (above).
+      { windowsHide: quiet, stdio: "ignore", shell: false },
     );
     this.child = child;
+    this.quietChild = quiet ? child : null;
+    if (separate)
+      this.onWindow?.({
+        kind: "start",
+        mode: "separate",
+        origin: safe ? "restart" : "play",
+        front: frontAtSpawn || "none",
+        activate: !quiet,
+      });
     this.hangProbe.begin({ session: token, pid: child.pid });
     let processError = false;
     let connected = false;
@@ -611,6 +661,11 @@ export class Player {
     // the idle MPV so the file never plays a moment it should not.
     if (resume)
       for (const command of restartCommands(resume)) this.send(command);
+    if (quiet) {
+      await this.showQuietly(child, token);
+      if (token !== this.startToken) throw cancelledStart();
+      if (this.child !== child) throw new Error("بدأ تشغيل مصدر آخر");
+    }
     // MPV answers only after creating its window and graphics device, which
     // a waking or busy GPU can stretch past the usual reply time.
     const loaded = await this.request(["loadfile", url], LOAD_REPLY_MS);
@@ -623,6 +678,71 @@ export class Player {
     if (Number(settings.sleepTimer) > 0)
       this.setSleep(Number(settings.sleepTimer));
     return this.state;
+  }
+  /** Who is in front (frontRole), or null where it cannot be read. */
+  front() {
+    try {
+      return this.windowFront ? this.windowFront() || null : null;
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * A quiet start's window, shown without activation before the file
+   * loads. MPV answers its first request only after its idle loop made the
+   * forced window (player/playloop.c idle_loop → handle_force_window →
+   * vo_reconfig → w32_common.c update_window_state, whose first ShowWindow
+   * the STARTUPINFO turned into SW_HIDE), so the window exists by then and
+   * MPV's own first show is behind it: Riwaq's SW_SHOWNA is never the first
+   * ShowWindow of MPV's process. Bounded: about two seconds of looking for
+   * the window after that reply.
+   */
+  async showQuietly(child, token) {
+    const began = Date.now();
+    await this.request(["get_property", "idle-active"], QUIET_REPLY_MS);
+    const gone = () => token !== this.startToken || this.child !== child;
+    let result = "gone";
+    for (let i = 0; i < QUIET_SHOW_TRIES && !gone(); i++) {
+      if (i) await new Promise((resolve) => setTimeout(resolve, 100));
+      if (gone()) break;
+      try {
+        result = this.showWindow(child.pid);
+      } catch {
+        result = "missing";
+      }
+      if (result !== "missing") break;
+    }
+    if (gone()) result = "gone";
+    else this.quietReady = child;
+    this.onWindow?.({ kind: "mpv-shown", result, ms: Date.now() - began });
+    return result;
+  }
+  /**
+   * Main calls this with each follow of MPV's window (every 400 ms): a
+   * quietly started window that MPV created late, or that is hidden, is
+   * shown without activation, never one the viewer minimised, and only
+   * after showQuietly's reply (never before MPV's own first show).
+   */
+  keepShown() {
+    const child = this.child;
+    if (
+      !child ||
+      this.quietChild !== child ||
+      this.quietReady !== child ||
+      !this.state.active ||
+      !this.state.separate ||
+      !this.showWindow
+    )
+      return null;
+    let result;
+    try {
+      result = this.showWindow(child.pid);
+    } catch {
+      return null;
+    }
+    if (result === "shown")
+      this.onWindow?.({ kind: "mpv-shown", result: "late", ms: 0 });
+    return result;
   }
   attach(socket) {
     let buffer = "";

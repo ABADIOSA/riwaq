@@ -164,16 +164,26 @@ export function runPlacement(gate, env) {
 }
 
 /**
- * Whether MPV may activate its own window at a start: only while Riwaq
- * (its main window, the HUD or this viewing's MPV) holds the foreground, so
- * the foreground passes from Riwaq to Riwaq's own player. With another
- * program, one of Riwaq's dialogs or nothing in front, MPV's window is
- * shown without activation (a quiet start): MPV 0.41.0 shows its window with
- * ShowWindow(SW_SHOW) at its first configuration, which activates it, and
- * has no option against that on Windows (`--focus-on` is macOS-only).
+ * Whether MPV may activate its own window at a start: only when Riwaq (its
+ * main window, the HUD or the viewing's MPV) held the foreground as the
+ * start was asked for, and still does right before the spawn, so the
+ * foreground passes from Riwaq to Riwaq's own player. Between the two reads
+ * the old MPV may have gone and left nothing in front ("none"), which keeps
+ * the first answer. With another program or one of Riwaq's dialogs in front
+ * at either read, MPV's window is shown without activation (a quiet start):
+ * MPV 0.41.0 shows its window with ShowWindow(SW_SHOW) at its first
+ * configuration, which activates it, and has no option against that on
+ * Windows (`--focus-on` is macOS-only).
+ *
+ * Who asked (the viewer or Riwaq itself: autoplay, a failover, a reconnect)
+ * is not part of the rule: a viewer's play is asked from Riwaq's own
+ * window, so it is in front then; an internal restart behind another
+ * program is not.
  */
-export function mpvMayActivate(front) {
-  return front === "main" || front === "hud" || front === "mpv";
+export function mpvMayActivate(atRequest, atSpawn = atRequest) {
+  const riwaq = (front) =>
+    front === "main" || front === "hud" || front === "mpv";
+  return riwaq(atRequest) && (riwaq(atSpawn) || atSpawn === "none");
 }
 
 /**

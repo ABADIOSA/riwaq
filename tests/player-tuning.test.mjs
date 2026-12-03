@@ -675,7 +675,7 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   // blur; inside Riwaq's window every surface change already places the HUD.
   assert.match(
     main,
-    /function followFront\(\) \{\n\s+if \(player\?\.state\.active && player\.state\.separate\) placeHud\(\);/,
+    /function followFront\(\) \{\n\s+if \(!player\?\.state\.active \|\| !player\.state\.separate\) return;[\s\S]{0,200}?player\.keepShown\(\);\s*placeHud\(\);\n\}/,
   );
   assert.match(main, /setInterval\(followFront, 400\)/);
   assert.doesNotMatch(main, /MPV hides the pointer in its own HDR window\./);
@@ -685,11 +685,17 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   assert.match(host, /GetWindowThreadProcessId/);
   // Read only: another program's window is never moved, restyled or
   // activated, and the foreground is only read.
-  const lookup = host.slice(host.indexOf("export function handleOf"));
-  assert.doesNotMatch(
-    lookup.slice(0, lookup.indexOf("export class")),
-    /move\(|setStyle\(|showAsync\(/,
-  );
+  const body = (name) => {
+    const at = host.indexOf(`export function ${name}(`);
+    return host.slice(at, host.indexOf("\n}\n", at));
+  };
+  for (const name of ["handleOf", "foregroundWindow", "processWindow"])
+    assert.doesNotMatch(body(name), /move\(|setStyle\(|show(Async)?\(/);
+  // Round 5's one write to MPV's window: Riwaq's own MPV, started quietly,
+  // shown without activation (SW_SHOWNA), never moved or restyled.
+  const quiet = body("showMpvQuietly");
+  assert.match(quiet, /showAsync\(mpvWindow, 8\)/);
+  assert.doesNotMatch(quiet, /move\(|setStyle\(|show\(/);
   assert.doesNotMatch(
     host,
     /SetForegroundWindow|SetWinEventHook|AttachThreadInput/,
