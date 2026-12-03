@@ -640,14 +640,42 @@ try {
           return p.active && !p.separate && !p.loading && p.position >= 10;
         }, "native F8 recovers playback even while the HUD renderer is frozen");
       } finally {
-        await recoveryDebug.send("Debugger.resume");
-        await recoveryDebug.detach();
+        // Since round 5 F8 closes the frozen HUD and makes a new one, so its
+        // debugging session may already be gone with it.
+        await recoveryDebug.send("Debugger.resume").catch(() => {});
+        await recoveryDebug.detach().catch(() => {});
       }
       assert.equal(
         (await call("init")).settings.hdrMode,
         "window",
         "saved HDR preference is preserved",
       );
+      // The viewing inside Riwaq gets a new controls window, as any new
+      // viewing does (0.58 round 5): the frozen one is closed, never
+      // carried over from MPV's on-top window. Nothing here raises, focuses
+      // or arranges the new window: the click below is the viewer's first.
+      const frozen = hud;
+      await waitFor(
+        async () =>
+          frozen.isClosed() &&
+          app
+            .windows()
+            .some((page) => page !== frozen && page.url().endsWith("#hud")),
+        "F8 replaces the frozen HUD with a new controls window",
+      );
+      hud = app
+        .windows()
+        .find((page) => page !== frozen && page.url().endsWith("#hud"));
+      hud.setDefaultTimeout(10000);
+      hud.on("pageerror", (e) => errors.push(e.message));
+      {
+        const { transitions } = (await call("diagnostics")).controls;
+        assert.ok(
+          transitions?.counts?.recover >= 1,
+          "the transition log names the recovery",
+        );
+        console.log(JSON.stringify({ recoveryTransitions: transitions }));
+      }
       await waitFor(async () => {
         const controls = (await call("diagnostics")).controls;
         return controls.ready && controls.visible && !controls.covered;
@@ -695,6 +723,9 @@ try {
         JSON.stringify({
           recoveryClicks: await hud.evaluate(() => window.recoveryClicks),
           foregroundAfter: foreground(),
+          // Layered: what the HUD page counted (and, with
+          // RIWAQ_INPUT_TRACE=1, the HUD window's own messages).
+          input: (await call("diagnostics")).controls.input,
         }),
       );
       await waitFor(

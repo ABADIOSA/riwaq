@@ -145,6 +145,7 @@ test("F8 recovers controls inside Riwaq from the same position without saving HD
   let start;
   player.start = async (args) => {
     start = args;
+    events.push({ type: "start" });
     return args;
   };
   await player.command({ action: "repairControls" });
@@ -153,8 +154,23 @@ test("F8 recovers controls inside Riwaq from the same position without saving HD
   assert.equal(start.settings.hdrMode, "tonemap");
   assert.equal(settings.hdrMode, "window");
   assert.equal(settings.rtxUpscale, true);
-  assert.deepEqual(events, [{ type: "recoverControls" }]);
+  // Main hears the recovery before the restart begins, and makes the
+  // controls window again for the viewing inside Riwaq (0.58 round 5): the
+  // HUD that lay over MPV's on-top window never carries over to the main
+  // window, so the restarted viewing's first click lands on a fresh HUD as
+  // at any new viewing.
+  assert.deepEqual(events, [{ type: "recoverControls" }, { type: "start" }]);
   assert.match(inputConf(), /F8 script-message riwaq-controls/);
+  const main = readFileSync(
+    new URL("../electron/main.mjs", import.meta.url),
+    "utf8",
+  );
+  const branch = main.slice(main.indexOf('event.type === "recoverControls"'));
+  const body = branch.slice(0, branch.indexOf("return;"));
+  assert.match(body, /closeHud\("recover"\);\s*ensureHud\(\);/);
+  assert.match(body, /transitions\.add\("recover"/);
+  // Never a saved setting: the notice says this viewing only.
+  assert.doesNotMatch(body, /client\.settings|persist\(|hdrMode/);
 });
 
 test("the HUD sits exactly over the video surface in screen DIPs", () => {

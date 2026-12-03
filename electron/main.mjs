@@ -3828,6 +3828,23 @@ app
             return;
           }
           if (event.type === "recoverControls") {
+            // F8 in MPV's own window (0.58 round 5): the viewing restarts
+            // inside Riwaq's window (restartSafe, right after this event),
+            // and the controls window is made again for it, as at any new
+            // viewing. The old one stayed alive across the change from
+            // MPV's on-top window to the main window: a renderer that froze
+            // stayed frozen, and Codex's native run lost the first click on
+            // the HUD that had come back (docs/Riwaq-v0.58.0-Claude-
+            // Remediation-Round5-Result-AR.md). The saved HDR choice is
+            // never touched: the compatibility start is for this viewing.
+            transitions.add("recover", {
+              hud: hudGeneration,
+              view: player?.startToken || 0,
+              mode: viewingMode(),
+              front: hudFront(separateNative()),
+            });
+            closeHud("recover");
+            ensureHud();
             emit(
               "notice",
               "نعيد المشاهدة داخل رِواق لاستعادة أدوات التحكم، مع تحويل HDR إلى SDR لهذه المشاهدة فقط. إعداداتك المحفوظة تبقى كما هي.",
