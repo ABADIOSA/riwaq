@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { RIWAQ_FRONT, hudPolicy, mayAskNow } from "../core/window-life.mjs";
 import { applyHudOrder } from "../electron/hud-order.mjs";
-import { dialogLift } from "../core/transition.mjs";
+import { dialogLift, mpvMayActivate } from "../core/transition.mjs";
 
 // Codex's 0.58 reviews, P2, and the final independent review (round 4):
 // over MPV's own window the HUD stood over another program in front, and
@@ -585,6 +585,125 @@ test("scenario 12 — a separate viewing replaced by an embedded one while anoth
     assert.equal(s.hud.topmost, false);
     assert.equal(s.d.order.indexOf(s.hud), s.d.order.indexOf(s.main) - 1);
   }
+});
+
+/**
+ * electron/player.mjs's start of a separate viewing, over the model: the
+ * foreground read as the start is asked for and again right before the
+ * spawn (core/transition.mjs mpvMayActivate), the old MPV leaving, and the
+ * new MPV's first show. MPV 0.41.0 makes its window hidden, puts it in the
+ * topmost band without activation and then calls ShowWindow(SW_SHOW)
+ * (w32_common.c update_window_state); the model takes the worst case Codex
+ * saw, that this first show activates. A quiet start spawns with
+ * windowsHide, so that first show is SW_HIDE (the STARTUPINFO rule, an
+ * assumption not yet verified on Windows), and Riwaq shows the window with
+ * SW_SHOWNA after MPV's idle reply. `rule: false` is the 0.58 round-4
+ * start, which always let MPV activate.
+ */
+function startSeparate(s, { rule = true, meanwhile } = {}) {
+  const { d } = s;
+  const atRequest = roleOf(s, d.fg);
+  if (s.mpv) {
+    d.hide(s.mpv);
+    d.remove(s.mpv);
+  }
+  meanwhile?.();
+  const atSpawn = roleOf(s, d.fg);
+  const quiet = rule && !mpvMayActivate(atRequest, atSpawn);
+  const mpv = d.win("mpv", { topmost: true, visible: false });
+  s.mpv = mpv;
+  s.separate = true;
+  mpv.visible = true; // MPV's SW_SHOW, or Riwaq's SW_SHOWNA when quiet
+  if (!quiet) d.activate(mpv);
+  return quiet;
+}
+
+/** placeHud for the viewing now playing (s.separate may have changed). */
+function placeNow(s) {
+  const plan = hudPolicy({
+    needed: true,
+    separate: s.separate,
+    loaded: true,
+    usable: true,
+    visible: s.api.isVisible(),
+    topmost: s.api.isAlwaysOnTop(),
+    front: roleOf(s, s.d.fg),
+    mainShown: s.main.visible,
+  });
+  if (!plan.show) {
+    if (plan.handoff) s.d.activate(s.main);
+    if (s.api.isVisible()) s.api.hide();
+    if (s.api.isAlwaysOnTop()) s.api.setAlwaysOnTop(false);
+    return plan;
+  }
+  applyHudOrder(s.api, plan, { owner: "main" });
+  if (plan.focus) s.api.focus();
+  return plan;
+}
+
+test("round 5, P1: a separate viewing started behind another program never takes its foreground, and the first HUD click after the viewer returns works", () => {
+  // Before: the round-4 start let MPV's first show activate its window.
+  const before = desktop({ separate: true });
+  before.app.topmost = false;
+  before.d.activate(before.app);
+  before.wanted = false;
+  before.place();
+  startSeparate(before, { rule: false });
+  assert.equal(before.d.fg, before.mpv, "the model reproduces scenario 12");
+
+  for (const from of ["separate", "embedded"])
+    for (const rapid of [false, true]) {
+      const s = desktop({ separate: from === "separate" });
+      s.app.topmost = false; // an ordinary program
+      s.d.activate(s.app);
+      placeNow(s);
+      // Embedded, the HUD stays shown in the normal band beneath the program;
+      // separate, it is withdrawn (MPV's on-top window covers the program).
+      // Either way the HUD never takes the program's click.
+      assert.equal(
+        s.d.hit(s.button),
+        from === "separate" ? "mpv" : "app",
+        `${from}: before the start`,
+      );
+      const quiet = startSeparate(s);
+      if (rapid) assert.equal(startSeparate(s), true, "and the next one too");
+      assert.equal(quiet, true, `${from}: quiet`);
+      for (let i = 0; i < 5; i++) placeNow(s); // the 400 ms follow-ups
+      assert.equal(s.d.fg, s.app, `${from}: the program keeps the foreground`);
+      assert.equal(s.hud.visible, false, "the HUD stays withdrawn");
+      // --ontop stays (the owner's choice): MPV's window covers the program
+      // without its focus, and MPV's own controller stands in.
+      assert.equal(s.d.hit(s.button), "mpv");
+      // The viewer comes back through MPV's picture: a click activates it,
+      // the follow brings the HUD over it with the focus, and the first
+      // click on a control lands on the HUD.
+      s.d.activate(s.mpv);
+      const plan = placeNow(s);
+      assert.equal(plan.show && plan.focus, true);
+      assert.equal(s.d.fg, s.hud);
+      assert.equal(s.d.hit(s.control), "hud", `${from}: the first click`);
+    }
+
+  // Leaving for the program after the start was asked from Riwaq, before
+  // the spawn: the second read sees the program, so the start is quiet.
+  const leaving = desktop({ separate: true });
+  leaving.app.topmost = false;
+  assert.equal(
+    startSeparate(leaving, {
+      meanwhile: () => leaving.d.activate(leaving.app),
+    }),
+    true,
+  );
+  assert.equal(leaving.d.fg, leaving.app);
+
+  // Asked from Riwaq and still there at the spawn: MPV may take the front
+  // from Riwaq's own window, and the HUD comes over it.
+  const fromRiwaq = desktop({ separate: false });
+  assert.equal(startSeparate(fromRiwaq), false);
+  assert.equal(fromRiwaq.d.fg, fromRiwaq.mpv);
+  placeNow(fromRiwaq);
+  assert.equal(fromRiwaq.d.fg, fromRiwaq.hud);
+  assert.equal(fromRiwaq.d.hit(fromRiwaq.control), "hud");
 });
 
 test("round 5, P2: a dialog of Riwaq's in front during a separate viewing is lifted above MPV's on-top window and the HUD, held there, and returned after", () => {
