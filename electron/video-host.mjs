@@ -68,6 +68,11 @@ const isIconic = user32.func("bool __stdcall IsIconic(void *h)");
 // block on the hung thread itself (issue #162).
 const isHung = user32.func("bool __stdcall IsHungAppWindow(void *h)");
 const foreground = user32.func("void * __stdcall GetForegroundWindow()");
+// The same SetWindowPos with an integer "insert after" (HWND_TOPMOST is -1,
+// HWND_NOTOPMOST -2), for lifting one of Riwaq's own dialogs (dialogTopmost).
+const order = user32.func(
+  "bool __stdcall SetWindowPos(void *h, intptr_t after, int x, int y, int w, int hgt, uint32 flags)",
+);
 const processOf = (h) => {
   const out = [0];
   threadOf(h, out);
@@ -90,12 +95,42 @@ export function handleOf(buffer) {
  */
 export function foregroundWindow() {
   const handle = foreground();
-  if (!handle) return { handle: null, pid: 0 };
+  if (!handle) return { handle: null, pid: 0, owner: null, topmost: false };
   const value = BigInt(handle);
-  return value
-    ? { handle: value, pid: processOf(handle) }
-    : { handle: null, pid: 0 };
+  if (!value) return { handle: null, pid: 0, owner: null, topmost: false };
+  const owner = getWindow(handle, 4); // GW_OWNER
+  return {
+    handle: value,
+    pid: processOf(handle),
+    owner: owner ? BigInt(owner) || null : null,
+    // WS_EX_TOPMOST
+    topmost: !!(getStyle(handle, -20) & 0x00000008),
+  };
 }
+
+/**
+ * Lifts one of Riwaq's own windows (a dialog holding the foreground) into
+ * the topmost band, or returns it to the normal band, without activating
+ * it or moving its owner (core/transition.mjs dialogLift). Back in the
+ * normal band it lies directly below `below` (the window in front) when
+ * that window is not topmost itself, so it never covers the program in
+ * front. Posted (SWP_ASYNCWINDOWPOS): a dialog's thread is never waited on.
+ * Only ever called for a window of Riwaq's own process.
+ */
+export function dialogTopmost(handle, on, below = null) {
+  if (!handle || !isWindow(handle) || processOf(handle) !== process.pid)
+    return false;
+  // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS
+  const flags = 0x0001 | 0x0002 | 0x0010 | 0x0200 | 0x4000;
+  if (on) return !!order(handle, -1, 0, 0, 0, 0, flags);
+  const done = !!order(handle, -2, 0, 0, 0, 0, flags);
+  if (below && below !== handle && isWindow(below))
+    order(handle, below, 0, 0, 0, 0, flags);
+  return done;
+}
+
+/** Whether a window handle still names a window. */
+export const windowExists = (handle) => !!handle && !!isWindow(handle);
 
 let mpvWindow = null;
 /**

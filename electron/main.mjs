@@ -141,6 +141,8 @@ import {
   handleOf,
   processWindow,
   showMpvQuietly,
+  dialogTopmost,
+  windowExists,
   showSystemCursor,
 } from "./video-host.mjs";
 import { announcementLink } from "../core/announcements.mjs";
@@ -176,6 +178,7 @@ import {
 } from "../core/window-life.mjs";
 import {
   NativeInputCounts,
+  dialogLift,
   PlacementGate,
   TRACED_MESSAGES,
   TransitionLog,
@@ -1088,11 +1091,67 @@ function handFront() {
 }
 /** Over MPV's own window, the HUD follows who is in front (hudPolicy). */
 function followFront() {
+  followDialog();
   if (!player?.state.active || !player.state.separate) return;
   // A quietly started MPV window that MPV made late (or hid) is shown
   // without activation (electron/player.mjs keepShown).
   player.keepShown();
   placeHud();
+}
+// One of Riwaq's own dialogs lifted above MPV's on-top window (its handle),
+// or null (core/transition.mjs dialogLift).
+let liftedDialog = null;
+/**
+ * A dialog of Riwaq's own (the page-recovery question, a confirmation, a
+ * file chooser) that holds the foreground while MPV's on-top window covers
+ * the screen lies beneath that window and the HUD over it: in front, yet
+ * out of sight and out of reach (Codex's fifth review, P2). It is lifted
+ * into the topmost band without activation exactly while that lasts, and
+ * returned to the normal band, below the window in front, when it ends: the
+ * dialog leaves the front, the viewing ends or leaves MPV's window, or
+ * Riwaq quits. A window the HUD owns is already above the HUD and is never
+ * touched; another program's window never is. Runs with each 400 ms follow,
+ * at the end of a viewing and at quit; on Windows only.
+ */
+function followDialog() {
+  if (process.platform !== "win32") return;
+  const native = separateCovers();
+  if (!native && !liftedDialog) return;
+  try {
+    const fg = foregroundWindow();
+    const front = hudFront(native);
+    const { lift, lower, hold } = dialogLift({
+      covered: !!native,
+      front,
+      foreground: fg.handle,
+      owner: fg.owner,
+      hud: hud && !hud.isDestroyed() ? hudHandle : null,
+      lifted: liftedDialog,
+      closing: hudClosing,
+    });
+    if (lower) {
+      liftedDialog = null;
+      if (windowExists(lower))
+        dialogTopmost(
+          lower,
+          false,
+          fg.handle && fg.handle !== lower && !fg.topmost ? fg.handle : null,
+        );
+      transitions.add("dialog-lower", {
+        view: player?.startToken || 0,
+        front,
+      });
+    }
+    if (hold && dialogTopmost(hold, true) && lift) {
+      liftedDialog = hold;
+      transitions.add("dialog-lift", {
+        view: player?.startToken || 0,
+        front,
+      });
+    }
+  } catch (error) {
+    logError("hud", error);
+  }
 }
 /**
  * MPV's own true-HDR window as Win32 reports it (client area in physical
@@ -4075,6 +4134,8 @@ app
         // Closing the main window quits Riwaq (window-all-closed): the HUD
         // it owns is withdrawn, never shown or handed the foreground again.
         hudClosing = true;
+        // A dialog lifted above MPV's window goes back to the normal band.
+        followDialog();
       });
       window.webContents.on("will-navigate", onDropNavigate);
       // Cut, copy, paste, delete and select all in text fields (#131).
@@ -4166,6 +4227,7 @@ app.on("before-quit", (event) => {
   // pending placements (the follow-up, a blur, a settle pass) find nothing
   // to do (core/window-life.mjs hudPolicy `closing`).
   hudClosing = true;
+  followDialog();
   if (closing) return;
   event.preventDefault();
   closing = true;

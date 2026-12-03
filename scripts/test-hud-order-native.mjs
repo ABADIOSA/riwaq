@@ -19,7 +19,10 @@
 // MPV's own window fails the row, and each row ends with the viewer's first
 // HUD click after coming back. Steps carry the transition log's `start` and
 // `mpv-shown` entries (whether MPV was allowed to activate, and whether
-// Riwaq showed its window: shown, visible, missing).
+// Riwaq showed its window: shown, visible, missing). D2 over MPV's window
+// now fails unless a dialog of Riwaq's in front is lifted above it and takes
+// the click (core/transition.mjs dialogLift); D4 opens a question first and
+// starts a separate viewing under it.
 //
 // Real Electron, the real HUD window, bundled MPV, a local synthetic source
 // and an independent WinForms program in its own process, overlapping the
@@ -340,7 +343,7 @@ async function mode(separate) {
      * questions are), opened from main and closed by its signal: where
      * Windows puts it, who is in front, what a press at its centre hits.
      */
-    const askQuestion = async () => {
+    const askQuestion = async ({ lift = false, during = null } = {}) => {
       const title = `Riwaq round 4 question ${Date.now()}`;
       await app.evaluate(({ dialog }, text) => {
         globalThis.__round4Question = new AbortController();
@@ -372,11 +375,20 @@ async function mode(separate) {
         ).catch(() => "0");
         if (found === "0" || pidOf(found) !== electronPid)
           return { found: false };
+        // Something that happens while the question is open (D4).
+        const meanwhile = during ? await during(found) : null;
         const r = windowRect(found);
         const centre = {
           x: r.x + Math.round(r.width / 2),
           y: r.y + Math.round(r.height / 2),
         };
+        // Round 5: over MPV's on-top window a dialog of Riwaq's in front is
+        // lifted above it by main's follow (every 400 ms,
+        // core/transition.mjs dialogLift). Nothing here moves it.
+        const asked = Date.now();
+        if (lift)
+          await until(() => rootAt(centre) === found, "", 1500).catch(() => {});
+        const liftMs = rootAt(centre) === found ? Date.now() - asked : null;
         const seen = observe(w, other, centre);
         const state = await controls();
         const dialogTopmost = topmost(found);
@@ -416,6 +428,8 @@ async function mode(separate) {
           hitHwnd: seen.hitHwnd,
           buttonHit,
           delivered: !!delivered,
+          liftMs,
+          meanwhile,
           controls: state,
           topmost: dialogTopmost,
           order,
@@ -543,21 +557,22 @@ async function mode(separate) {
         pass: baseline ? undefined : c.recoveryMayAsk === !separate,
         controls: c,
       });
-      // Where a question of Riwaq's stands now. Inside Riwaq's window it
-      // must be in front, take the click, and the HUD must take the first
-      // click again once it closes. Over MPV's window it is recorded only:
-      // MPV's --ontop window covers it (the owner's choice), which is why
-      // the question waits.
-      const seen = await askQuestion();
+      // Where a question of Riwaq's stands now: in front, taking the click,
+      // and the HUD takes the first click again once it closes. Over MPV's
+      // window (round 5) the dialog in front is lifted above MPV's --ontop
+      // window and the HUD within a follow; before round 5 it lay beneath
+      // them (recorded only). The recovery question itself still waits for
+      // the viewing (D1).
+      const seen = await askQuestion({ lift: separate });
       step(
         separate
-          ? "D2. (recorded) a question during a true-HDR viewing"
+          ? "D2. a dialog during a true-HDR viewing is lifted, in front and takes the click"
           : "D2. a question during the viewing is in front and takes the click",
-        separate
+        baseline && separate
           ? seen
           : { pass: seen.hit === "dialog" && seen.delivered, ...seen },
       );
-      if (!separate) await checkReturn("D2. after the question closed");
+      await checkReturn("D2. after the question closed");
     }
     // 11: rapid switching.
     for (let i = 0; i < 6; i++) {
@@ -826,6 +841,51 @@ async function mode(separate) {
         controls: state,
       });
       await returnAndClick("12g: the first HUD click");
+    }
+    // D4 (round 5): a question already open when a separate viewing
+    // starts. The start is quiet (a dialog of Riwaq's is in front): MPV's
+    // window never takes the foreground from the question, and once MPV's
+    // on-top window is up the question is lifted above it and takes the
+    // click.
+    {
+      const seen = await askQuestion({
+        lift: true,
+        during: async (found) => {
+          const stop = sampleFront();
+          let samples;
+          try {
+            await playOnly(true);
+            await until(
+              async () => {
+                const c = await controls();
+                return c.active && c.separate && (await snapshot()).duration;
+              },
+              "the separate viewing runs",
+              30000,
+            );
+            await delay(1500);
+          } finally {
+            samples = await stop();
+          }
+          return {
+            samples,
+            stolen: samples.filter((x) => x.hwnd !== found),
+            starts: await startSteps(),
+          };
+        },
+      });
+      step(
+        "D4. a question open when a separate viewing starts keeps the front and the click",
+        {
+          pass:
+            seen.found &&
+            seen.meanwhile?.stolen.length === 0 &&
+            seen.hit === "dialog" &&
+            seen.delivered,
+          ...seen,
+        },
+      );
+      await returnAndClick("D4. after the question closed");
     }
     await call("stop");
     await until(async () => !(await controls()).active, "playback stopped");

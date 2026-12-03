@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { RIWAQ_FRONT, hudPolicy, mayAskNow } from "../core/window-life.mjs";
 import { applyHudOrder } from "../electron/hud-order.mjs";
+import { dialogLift } from "../core/transition.mjs";
 
 // Codex's 0.58 reviews, P2, and the final independent review (round 4):
 // over MPV's own window the HUD stood over another program in front, and
@@ -584,6 +585,112 @@ test("scenario 12 — a separate viewing replaced by an embedded one while anoth
     assert.equal(s.hud.topmost, false);
     assert.equal(s.d.order.indexOf(s.hud), s.d.order.indexOf(s.main) - 1);
   }
+});
+
+test("round 5, P2: a dialog of Riwaq's in front during a separate viewing is lifted above MPV's on-top window and the HUD, held there, and returned after", () => {
+  const s = desktop({ separate: true });
+  const { d } = s;
+  // A question of Riwaq's (owned by the main window) opens and takes the
+  // foreground; Windows puts it at the top of the normal band.
+  const dialog = d.win("dialog", {
+    owner: s.main,
+    rect: { x: 800, y: 400, width: 400, height: 200 },
+  });
+  dialog.riwaq = true;
+  d.fg = dialog;
+  const inDialog = { x: 1000, y: 500 };
+  s.place();
+  // Codex's fifth review: in front, but beneath MPV's window and the HUD.
+  assert.equal(roleOf(s, d.fg), "riwaq");
+  assert.notEqual(d.hit(inDialog), "dialog");
+  // main's followDialog over the model.
+  let lifted = null;
+  const follow = () => {
+    const covered = !!s.mpv?.visible && s.separate;
+    const fg = d.fg;
+    const { lower, hold } = dialogLift({
+      covered,
+      front: roleOf(s, fg),
+      foreground: fg?.name ?? null,
+      owner: fg?.owner?.name ?? null,
+      hud: "hud",
+      lifted: lifted?.name ?? null,
+    });
+    if (lower) {
+      const w = d.order.find((o) => o.name === lower) || lifted;
+      lifted = null;
+      d.topmost(w, false);
+      if (fg && fg !== w && !fg.topmost) d.above(w, fg);
+    }
+    if (hold) {
+      lifted = d.order.find((o) => o.name === hold);
+      d.topmost(lifted, true);
+    }
+  };
+  follow();
+  assert.equal(d.hit(inDialog), "dialog");
+  // The HUD's placement does not raise it over the dialog in front.
+  s.place();
+  assert.equal(d.hit(inDialog), "dialog");
+  assert.equal(d.fg, dialog, "nothing was activated");
+  // MPV configures its window again (a new file): SetWindowPos
+  // HWND_TOPMOST puts it back on top of the band. The next follow lifts the
+  // dialog again.
+  d.top(s.mpv);
+  assert.equal(d.hit(inDialog), "mpv");
+  follow();
+  assert.equal(d.hit(inDialog), "dialog");
+  // The viewing ends with the dialog still open: back to the normal band,
+  // still in front of Riwaq's window.
+  s.mpv.visible = false;
+  s.separate = false;
+  s.wanted = false;
+  s.place(); // the HUD is withdrawn with its viewing
+  follow();
+  assert.equal(dialog.topmost, false);
+  assert.equal(d.hit(inDialog), "dialog");
+  assert.equal(lifted, null);
+});
+
+test("round 5, P2: a lifted dialog that loses the front to another program goes back below that program; a window the HUD owns is never moved", () => {
+  const s = desktop({ separate: true });
+  const { d } = s;
+  s.app.topmost = false;
+  d.top(s.app);
+  const dialog = d.win("dialog", {
+    owner: s.main,
+    rect: { x: 800, y: 400, width: 400, height: 200 },
+  });
+  dialog.riwaq = true;
+  d.fg = dialog;
+  const decide = (lifted) =>
+    dialogLift({
+      covered: true,
+      front: roleOf(s, d.fg),
+      foreground: d.fg?.name ?? null,
+      owner: d.fg?.owner?.name ?? null,
+      hud: "hud",
+      lifted,
+    });
+  assert.equal(decide(null).hold, "dialog");
+  d.topmost(dialog, true);
+  // The viewer clicks the other program: it is in front now.
+  d.activate(s.app);
+  const { lower, hold } = decide("dialog");
+  assert.equal(lower, "dialog");
+  assert.equal(hold, null);
+  d.topmost(dialog, false);
+  d.above(dialog, s.app);
+  d.above(s.app, dialog);
+  assert.ok(
+    d.order.indexOf(s.app) < d.order.indexOf(dialog),
+    "the program stays above the lowered dialog",
+  );
+  // The subtitle save dialog belongs to the HUD: already above it.
+  const save = d.win("save", { owner: s.hud });
+  save.riwaq = true;
+  d.fg = save;
+  assert.deepEqual(decide(null), { lift: null, lower: null, hold: null });
 });
 
 test("hudPolicy: one decision for every placement", () => {

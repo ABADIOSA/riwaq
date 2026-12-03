@@ -200,7 +200,11 @@ export function mpvMayActivate(atRequest, atSpawn = atRequest) {
  * active separate viewing), `front` (frontRole), `foreground` (its handle),
  * `owner` (the foreground window's owner), `hud` (the HUD's handle),
  * `lifted` (the window lifted before, or null), `closing`.
- * Answer: `{ lift, lower }`: the handle to lift, the handle to lower.
+ * Answer: `{ lift, lower, hold }`: the handle to lift now (newly), the
+ * handle to lower, and the handle that should be in the topmost band now
+ * (new or kept). Main lifts `hold` again at each follow, because MPV puts
+ * its own window back on top of the band whenever it configures it
+ * (w32_common.c update_window_state: SetWindowPos HWND_TOPMOST).
  */
 export function dialogLift({
   covered = false,
@@ -219,6 +223,7 @@ export function dialogLift({
   return {
     lift: wanted && wanted !== lifted ? wanted : null,
     lower: lifted && lifted !== wanted ? lifted : null,
+    hold: wanted,
   };
 }
 

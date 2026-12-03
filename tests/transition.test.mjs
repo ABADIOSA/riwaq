@@ -198,12 +198,13 @@ test("dialogLift: Riwaq's own dialog is above MPV's on-top window exactly while 
   // Lifted when it holds the front over a covering MPV window.
   assert.deepEqual(
     dialogLift({ covered: true, front: "riwaq", foreground: d }),
-    { lift: d, lower: null },
+    { lift: d, lower: null, hold: d },
   );
-  // Not again while it stays lifted.
+  // Not newly while it stays lifted, but still held in the band (MPV's
+  // window returns to the top of the band whenever MPV configures it).
   assert.deepEqual(
     dialogLift({ covered: true, front: "riwaq", foreground: d, lifted: d }),
-    { lift: null, lower: null },
+    { lift: null, lower: null, hold: d },
   );
   // Lowered once it leaves the front, the cover ends, or Riwaq quits.
   for (const over of [
@@ -217,13 +218,13 @@ test("dialogLift: Riwaq's own dialog is above MPV's on-top window exactly while 
   ])
     assert.deepEqual(
       dialogLift({ covered: true, lifted: d, ...over }),
-      { lift: null, lower: d },
+      { lift: null, lower: d, hold: null },
       JSON.stringify(over, (k, v) => (typeof v === "bigint" ? `${v}` : v)),
     );
   // Another dialog in front: the old one goes back, the new one goes up.
   assert.deepEqual(
     dialogLift({ covered: true, front: "riwaq", foreground: 11n, lifted: d }),
-    { lift: 11n, lower: d },
+    { lift: 11n, lower: d, hold: 11n },
   );
   // Never without a covering MPV window, never another program's window,
   // never a window the HUD owns (already above the HUD).
@@ -235,7 +236,7 @@ test("dialogLift: Riwaq's own dialog is above MPV's on-top window exactly while 
   ])
     assert.deepEqual(
       dialogLift({ covered: true, front: "riwaq", foreground: d, ...over }),
-      { lift: null, lower: null },
+      { lift: null, lower: null, hold: null },
     );
 });
 

@@ -675,7 +675,7 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   // blur; inside Riwaq's window every surface change already places the HUD.
   assert.match(
     main,
-    /function followFront\(\) \{\n\s+if \(!player\?\.state\.active \|\| !player\.state\.separate\) return;[\s\S]{0,200}?player\.keepShown\(\);\s*placeHud\(\);\n\}/,
+    /function followFront\(\) \{\n\s+followDialog\(\);\n\s+if \(!player\?\.state\.active \|\| !player\.state\.separate\) return;[\s\S]{0,200}?player\.keepShown\(\);\s*placeHud\(\);\n\}/,
   );
   assert.match(main, /setInterval\(followFront, 400\)/);
   assert.doesNotMatch(main, /MPV hides the pointer in its own HDR window\./);
@@ -696,6 +696,13 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   const quiet = body("showMpvQuietly");
   assert.match(quiet, /showAsync\(mpvWindow, 8\)/);
   assert.doesNotMatch(quiet, /move\(|setStyle\(|show\(/);
+  // And one of Riwaq's own windows (a dialog in front) lifted into the
+  // topmost band or lowered from it, never activated, never another
+  // process's window (core/transition.mjs dialogLift).
+  const lift = body("dialogTopmost");
+  assert.match(lift, /processOf\(handle\) !== process\.pid/);
+  assert.match(lift, /0x0010/); // SWP_NOACTIVATE
+  assert.doesNotMatch(lift, /move\(|setStyle\(|show(Async)?\(/);
   assert.doesNotMatch(
     host,
     /SetForegroundWindow|SetWinEventHook|AttachThreadInput/,
