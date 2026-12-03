@@ -42,7 +42,7 @@ test("frontRole names Riwaq's windows by handle, its dialogs by process, and not
 });
 
 test("every event of a HUD window counts only while it is the current HUD", () => {
-  const ensure = between("function ensureHud() {", "function closeHud() {");
+  const ensure = between("function ensureHud() {", "function closeHud(");
   assert.match(
     ensure,
     /const current = \(\) => hud === own && !own\.isDestroyed\(\);/,
@@ -50,7 +50,7 @@ test("every event of a HUD window counts only while it is the current HUD", () =
   for (const event of [
     'own.webContents.on("did-start-loading", () => {\n    if (!current()) return;',
     'own.webContents.on("did-finish-load", () => {\n    if (!current()) return;',
-    'own.webContents.on("render-process-gone", () => {\n    if (current()) closeHud();',
+    'own.webContents.on("render-process-gone", () => {\n    if (current()) closeHud("renderer-gone");',
     'own.on("show", () => {\n    if (!current() || hudKeeper.appeared() !== "stale") return;',
     'own.on("blur", () => {\n    if (current()) setTimeout(followFront, 0);',
     'own.on("closed", () => {\n    if (hud !== own) return;',
@@ -58,7 +58,7 @@ test("every event of a HUD window counts only while it is the current HUD", () =
     assert.ok(ensure.includes(event), event);
   assert.match(
     ensure,
-    /\.catch\(\(\) => \{\n\s+if \(current\(\)\) closeHud\(\);\n\s+\}\);/,
+    /\.catch\(\(\) => \{\n\s+if \(current\(\)\) closeHud\("load-failed"\);\n\s+\}\);/,
   );
   // No handler of the HUD's reaches the global window through `hud.` alone.
   assert.doesNotMatch(ensure, /\bhud\.(webContents\.)?on\(/);
@@ -67,7 +67,7 @@ test("every event of a HUD window counts only while it is the current HUD", () =
 });
 
 test("closeHud stops the old HUD's events first and hands the front back only from the HUD", () => {
-  const close = between("function closeHud() {", "function hudFront(");
+  const close = between("function closeHud(", "function hudFront(");
   // The global is cleared before the window is destroyed, so its own
   // "closed" (sync or late) finds another HUD, or none, and does nothing.
   assert.ok(close.indexOf("hud = null;") < close.indexOf("own.destroy();"));
@@ -93,7 +93,19 @@ test("placeHud has one withdrawal path; a loading HUD is withdrawn, not left on 
   assert.match(place, /loaded: hudReady,/);
   assert.match(place, /closing: hudClosing \|\| !windowOk,/);
   assert.equal(place.match(/hud\.hide\(\)/g).length, 1);
-  assert.match(place, /function withdrawHud\(plan\) \{/);
+  assert.match(
+    place,
+    /function withdrawHud\(plan, handoff = plan\.handoff\) \{/,
+  );
+  // Round 5: every placement runs through core/transition.mjs runPlacement
+  // (an overtaken placement stops; the foreground is read again before the
+  // focus and the handoff).
+  assert.match(place, /const result = runPlacement\(placements, \{/);
+  assert.match(place, /decide: decidePlacement,/);
+  assert.match(
+    place,
+    /withdraw: \(plan, handoff\) => withdrawHud\(plan, handoff\),/,
+  );
   // Who is in front is never read from Electron's flags inside placeHud.
   assert.doesNotMatch(place, /isFocused\(\)/);
   // The decision is kept for the diagnostic: words and flags only.

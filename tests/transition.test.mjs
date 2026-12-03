@@ -1,0 +1,361 @@
+// A viewing's window transitions (0.58 round 5, core/transition.mjs): the
+// placement order with re-entry, the foreground read again before the focus
+// and the handoff, MPV's activation rule, Riwaq's own dialogs over MPV's
+// on-top window, and the bounded, sanitized records. Models only: the
+// native acceptance is Codex's Windows run (docs/Riwaq-v0.58.0-Codex-
+// Round6-Verification-Handoff-AR.md).
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  NativeInputCounts,
+  PlacementGate,
+  TRACED_MESSAGES,
+  TRANSITION_LIMIT,
+  TransitionLog,
+  cleanInputReport,
+  dialogLift,
+  mpvMayActivate,
+  runPlacement,
+} from "../core/transition.mjs";
+import { focusFrom, hudPolicy } from "../core/window-life.mjs";
+
+/**
+ * A placement environment: the foreground is a list read one entry per
+ * `front()` call (the last one repeats), and every step is recorded.
+ */
+function env({ plan, separate = false, fronts = ["main"], overlay } = {}) {
+  const steps = [];
+  let i = 0;
+  const e = {
+    steps,
+    decide: () => {
+      steps.push("decide");
+      return { plan, separate, overlay: true };
+    },
+    overlay: (on) => {
+      steps.push(`overlay(${on})`);
+      overlay?.();
+    },
+    withdraw: (p, handoff) => steps.push(`withdraw(${handoff})`),
+    apply: () => {
+      steps.push("apply");
+      return true;
+    },
+    front: () => {
+      const f = fronts[Math.min(i, fronts.length - 1)];
+      i += 1;
+      steps.push(`front:${f}`);
+      return f;
+    },
+    focus: () => steps.push("focus"),
+    cover: () => steps.push("cover"),
+  };
+  return e;
+}
+
+const shown = (over = {}) => ({
+  show: true,
+  topmost: false,
+  stack: null,
+  focus: false,
+  covered: false,
+  handoff: false,
+  reason: null,
+  ...over,
+});
+
+test("focusFrom: the HUD takes the focus only from Riwaq's main window, or over MPV's own window from that window too", () => {
+  for (const front of ["hud", "main", "mpv", "riwaq", "other", "none"]) {
+    assert.equal(focusFrom({ front }), front === "main", front);
+    assert.equal(
+      focusFrom({ separate: true, front }),
+      front === "main" || front === "mpv",
+      front,
+    );
+    // hudPolicy decides with the same rule.
+    assert.equal(
+      hudPolicy({ needed: true, visible: true, front }).focus,
+      focusFrom({ front }),
+    );
+  }
+});
+
+test("runPlacement: a placement made inside setOverlay acts, and the outer one stops with its older plan", () => {
+  const gate = new PlacementGate();
+  const inner = env({ plan: shown({ focus: true }), fronts: ["main", "hud"] });
+  let nested = null;
+  const outer = env({
+    plan: shown({ focus: true }),
+    fronts: ["main"],
+    overlay: () => {
+      nested = runPlacement(gate, inner);
+    },
+  });
+  const result = runPlacement(gate, outer);
+  assert.equal(result.superseded, true);
+  // The outer placement decided and set the overlay, nothing more.
+  assert.deepEqual(outer.steps, ["decide", "overlay(true)"]);
+  // The inner one carried out its own plan to the end.
+  assert.equal(nested.focus, "taken");
+  assert.deepEqual(inner.steps, [
+    "decide",
+    "overlay(true)",
+    "apply",
+    "front:main",
+    "focus",
+    "front:hud",
+    "cover",
+  ]);
+  // Without re-entry nothing is superseded.
+  const plain = env({ plan: shown() });
+  assert.equal(runPlacement(gate, plain).superseded, undefined);
+  assert.deepEqual(plain.steps, ["decide", "overlay(true)", "apply", "cover"]);
+});
+
+test("runPlacement: the focus moves only if the foreground read right before still allows it, and Windows' answer is recorded", () => {
+  const gate = new PlacementGate();
+  // Taken: the HUD is in front afterwards.
+  let e = env({ plan: shown({ focus: true }), fronts: ["main", "hud"] });
+  assert.equal(runPlacement(gate, e).focus, "taken");
+  // Refused: Windows kept the main window in front (the F8 report: decision
+  // focus:true, the HUD never focused).
+  e = env({ plan: shown({ focus: true }), fronts: ["main", "main"] });
+  assert.equal(runPlacement(gate, e).focus, "refused");
+  assert.ok(e.steps.includes("focus"));
+  // The front moved to another program between the plan and the transfer:
+  // nothing is taken from it.
+  for (const front of ["other", "riwaq", "none", "hud"]) {
+    e = env({ plan: shown({ focus: true }), fronts: [front] });
+    assert.equal(runPlacement(gate, e).focus, "front-changed", front);
+    assert.ok(!e.steps.includes("focus"), front);
+    assert.ok(e.steps.includes("cover"), front);
+  }
+  // Over MPV's window MPV's own foreground still allows it; inside Riwaq's
+  // window it does not.
+  e = env({ plan: shown({ focus: true }), separate: true, fronts: ["mpv"] });
+  assert.notEqual(runPlacement(gate, e).focus, "front-changed");
+  e = env({ plan: shown({ focus: true }), fronts: ["mpv"] });
+  assert.equal(runPlacement(gate, e).focus, "front-changed");
+  // A plan without focus never reads the foreground for it.
+  e = env({ plan: shown() });
+  assert.equal(runPlacement(gate, e).focus, null);
+  assert.ok(!e.steps.some((s) => s.startsWith("front:")));
+});
+
+test("runPlacement: a withdrawal hands the foreground back only if the HUD still holds it", () => {
+  const gate = new PlacementGate();
+  const withdraw = (over) => ({
+    show: false,
+    topmost: false,
+    stack: null,
+    focus: false,
+    covered: false,
+    handoff: false,
+    reason: "silent",
+    ...over,
+  });
+  let e = env({ plan: withdraw({ handoff: true }), fronts: ["hud"] });
+  assert.equal(runPlacement(gate, e).handoff, "done");
+  assert.ok(e.steps.includes("withdraw(true)"));
+  e = env({ plan: withdraw({ handoff: true }), fronts: ["other"] });
+  assert.equal(runPlacement(gate, e).handoff, "front-changed");
+  assert.ok(e.steps.includes("withdraw(false)"));
+  e = env({ plan: withdraw() });
+  assert.equal(runPlacement(gate, e).handoff, null);
+  assert.ok(!e.steps.some((s) => s.startsWith("front:")));
+  assert.ok(!e.steps.includes("apply") && !e.steps.includes("cover"));
+});
+
+test("runPlacement: a refused order neither moves the focus nor covers MPV's controller", () => {
+  const e = env({ plan: shown({ focus: true, covered: true }) });
+  e.apply = () => {
+    e.steps.push("apply");
+    return false;
+  };
+  const result = runPlacement(new PlacementGate(), e);
+  assert.equal(result.failed, true);
+  assert.ok(!e.steps.includes("focus") && !e.steps.includes("cover"));
+});
+
+test("mpvMayActivate: MPV's window may take the foreground only from Riwaq's own windows", () => {
+  for (const front of ["main", "hud", "mpv"])
+    assert.equal(mpvMayActivate(front), true, front);
+  for (const front of ["other", "riwaq", "none", undefined, ""])
+    assert.equal(mpvMayActivate(front), false, String(front));
+});
+
+test("dialogLift: Riwaq's own dialog is above MPV's on-top window exactly while it holds the foreground and that window covers the screen", () => {
+  const d = 10n;
+  // Lifted when it holds the front over a covering MPV window.
+  assert.deepEqual(
+    dialogLift({ covered: true, front: "riwaq", foreground: d }),
+    { lift: d, lower: null },
+  );
+  // Not again while it stays lifted.
+  assert.deepEqual(
+    dialogLift({ covered: true, front: "riwaq", foreground: d, lifted: d }),
+    { lift: null, lower: null },
+  );
+  // Lowered once it leaves the front, the cover ends, or Riwaq quits.
+  for (const over of [
+    { front: "mpv", foreground: 2n },
+    { front: "hud", foreground: 3n },
+    { front: "other", foreground: 4n },
+    { front: "main", foreground: 5n },
+    { front: "none", foreground: null },
+    { front: "riwaq", foreground: d, covered: false },
+    { front: "riwaq", foreground: d, closing: true },
+  ])
+    assert.deepEqual(
+      dialogLift({ covered: true, lifted: d, ...over }),
+      { lift: null, lower: d },
+      JSON.stringify(over, (k, v) => (typeof v === "bigint" ? `${v}` : v)),
+    );
+  // Another dialog in front: the old one goes back, the new one goes up.
+  assert.deepEqual(
+    dialogLift({ covered: true, front: "riwaq", foreground: 11n, lifted: d }),
+    { lift: 11n, lower: d },
+  );
+  // Never without a covering MPV window, never another program's window,
+  // never a window the HUD owns (already above the HUD).
+  for (const over of [
+    { covered: false },
+    { front: "other" },
+    { front: "main" },
+    { owner: 7n, hud: 7n },
+  ])
+    assert.deepEqual(
+      dialogLift({ covered: true, front: "riwaq", foreground: d, ...over }),
+      { lift: null, lower: null },
+    );
+});
+
+test("TransitionLog: bounded, words and numbers only, placements counted rather than repeated", () => {
+  let now = 0;
+  const log = new TransitionLog({ limit: 5, now: () => now });
+  assert.equal(log.add("unknown"), false);
+  log.add("start", {
+    mode: "separate",
+    origin: "viewer",
+    front: "other",
+    activate: false,
+    view: 3,
+    title: "secret title",
+    url: "https://example.com/token",
+    reason: "Has Spaces",
+    hud: -1,
+  });
+  const [entry] = log.list();
+  assert.deepEqual(Object.keys(entry).sort(), [
+    "activate",
+    "at",
+    "front",
+    "kind",
+    "mode",
+    "origin",
+    "view",
+  ]);
+  for (let i = 0; i < 4; i++) {
+    now += 10;
+    log.add("placement", { show: true, reason: "shown", front: "main" });
+  }
+  assert.equal(log.list().filter((e) => e.kind === "placement").length, 1);
+  assert.equal(log.summary().counts.placement, 4);
+  log.add("placement", { show: false, reason: "silent", front: "main" });
+  assert.equal(log.list().filter((e) => e.kind === "placement").length, 2);
+  for (let i = 0; i < 10; i++) log.add("stop", { view: i });
+  assert.equal(log.list().length, 5);
+  assert.equal(TRANSITION_LIMIT, 80);
+});
+
+test("cleanInputReport and NativeInputCounts keep counts and flags only", () => {
+  assert.equal(cleanInputReport(null), null);
+  assert.deepEqual(
+    cleanInputReport({
+      down: 3.7,
+      up: -1,
+      click: "2",
+      key: Infinity,
+      lastDownMs: 120.4,
+      visible: true,
+      focused: "yes",
+      frame: true,
+      target: "إيقاف المشاهدة",
+      x: 400,
+    }),
+    {
+      down: 3,
+      up: 0,
+      click: 2,
+      key: 0,
+      lastDownMs: 120,
+      visible: true,
+      focused: false,
+      frame: true,
+    },
+  );
+  let now = 1000;
+  const counts = new NativeInputCounts({ now: () => now });
+  assert.equal(counts.note(0x0200), false); // WM_MOUSEMOVE is not counted
+  counts.note(TRACED_MESSAGES.mouseActivate);
+  counts.note(TRACED_MESSAGES.activate, 2); // WA_CLICKACTIVE
+  counts.note(TRACED_MESSAGES.parentNotify, 0x0204); // a right press: no
+  counts.note(TRACED_MESSAGES.parentNotify, 0x0201);
+  now = 1500;
+  counts.note(TRACED_MESSAGES.buttonDown);
+  counts.note(TRACED_MESSAGES.activate, 0); // WA_INACTIVE
+  const snap = counts.snapshot();
+  assert.deepEqual(snap.counts, {
+    mouseActivate: 1,
+    activate: 1,
+    parentNotify: 1,
+    buttonDown: 1,
+  });
+  assert.equal(snap.ago.buttonDown, 0);
+  assert.equal(snap.ago.mouseActivate, 500);
+  assert.equal(snap.lastActivate, "inactive");
+  counts.reset();
+  assert.deepEqual(counts.snapshot().counts, {});
+});
+
+test("the HUD page's input probe counts presses, clicks and keys, and asks for one frame per report", async () => {
+  const { installInputProbe, inputReport } =
+    await import("../src/lib/input-probe.js");
+  const listeners = {};
+  const target = {
+    addEventListener: (type, fn, options) => {
+      assert.equal(options.capture, true);
+      assert.equal(options.passive, true);
+      listeners[type] = fn;
+    },
+  };
+  installInputProbe(target);
+  installInputProbe(target); // once only
+  for (const type of ["pointerdown", "pointerup", "click", "keydown"])
+    listeners[type]();
+  listeners.pointerdown();
+  const frames = [];
+  const doc = { visibilityState: "visible", hasFocus: () => true };
+  const first = inputReport(doc, (fn) => frames.push(fn));
+  assert.equal(first.down, 2);
+  assert.equal(first.up, 1);
+  assert.equal(first.click, 1);
+  assert.equal(first.key, 1);
+  assert.equal(first.visible, true);
+  assert.equal(first.focused, true);
+  assert.equal(first.frame, true);
+  assert.ok(first.lastDownMs >= 0);
+  assert.equal(frames.length, 1);
+  // The frame asked at the previous report never ran: reported as such.
+  const hidden = { visibilityState: "hidden", hasFocus: () => false };
+  const second = inputReport(hidden, (fn) => frames.push(fn));
+  assert.equal(second.frame, false);
+  assert.equal(second.visible, false);
+  // Once it runs, the next report says so.
+  for (const fn of frames) fn();
+  assert.equal(inputReport(doc, () => {}).frame, true);
+  assert.deepEqual(
+    Object.keys(cleanInputReport(second)).sort(),
+    Object.keys(second).sort(),
+  );
+});

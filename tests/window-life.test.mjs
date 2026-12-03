@@ -296,14 +296,17 @@ test("main wires the keeper, the passes and the page's crash and hang handling",
   // one withdrawal path (round 4, hudPolicy) hands off, hides, and leaves
   // the topmost band.
   const place = main.slice(main.indexOf("function placeHud("));
+  // Round 5: a withdrawn plan goes to withdrawHud through runPlacement
+  // (core/transition.mjs), which first reads again whether the HUD still
+  // holds the foreground (tests/transition.test.mjs).
   assert.match(
     place,
-    /if \(!plan\.show\) \{\n\s+withdrawHud\(plan\);\n\s+return;/,
+    /withdraw: \(plan, handoff\) => withdrawHud\(plan, handoff\),/,
   );
   const hideBranch = main.slice(main.indexOf("function withdrawHud("));
   assert.match(
-    hideBranch.slice(0, 700),
-    /hudKeeper\.showing\(false\);\n\s+if \(hud && !hud\.isDestroyed\(\)\) \{\n\s+if \(plan\.handoff\) handFront\(\);\n\s+if \(hud\.isVisible\(\)\) hud\.hide\(\);/,
+    hideBranch.slice(0, 800),
+    /hudKeeper\.showing\(false\);\n\s+if \(hud && !hud\.isDestroyed\(\)\) \{\n(\s+\/\/.*\n)*\s+if \(handoff\) handFront\(\);\n\s+if \(hud\.isVisible\(\)\) hud\.hide\(\);/,
   );
   assert.match(
     hideBranch.slice(0, 800),

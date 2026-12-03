@@ -80,10 +80,12 @@ test("a new viewing keeps the HUD layout while its first report is on the way", 
   );
   // The theater layout follows the grace; a HUD that is missing or still
   // loading has no layout to keep (round 4: one decision, placeHud).
+  // Round 5: decidePlacement returns it and runPlacement sets it.
   assert.match(
     main,
-    /player\?\.setOverlay\(\n\s+exists &&\n\s+hudReady &&\n\s+windowOk &&\n\s+overlayEnabled\(\) &&\n\s+hudHealth\.alive\(state\),\n\s+\);/,
+    /overlay:\n\s+exists &&\n\s+hudReady &&\n\s+windowOk &&\n\s+overlayEnabled\(\) &&\n\s+hudHealth\.alive\(state\),/,
   );
+  assert.match(main, /overlay: \(on\) => player\?\.setOverlay\(on\),/);
 });
 
 test("F8 inside Riwaq's window reloads the HUD and leaves MPV alone", async () => {
@@ -107,7 +109,10 @@ test("F8 inside Riwaq's window reloads the HUD and leaves MPV alone", async () =
     "utf8",
   );
   const branch = main.slice(main.indexOf('event.type === "reloadControls"'));
-  assert.match(branch.slice(0, 200), /closeHud\(\);\s*ensureHud\(\);/);
+  assert.match(
+    branch.slice(0, 200),
+    /closeHud\("reload-controls"\);\s*ensureHud\(\);/,
+  );
 });
 
 test("Escape stops MPV's separate window even when Riwaq stayed full screen", () => {

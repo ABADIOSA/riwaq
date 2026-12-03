@@ -44,6 +44,7 @@ import {
   useVolumeOsd,
 } from "./PlayerBar.jsx";
 import { useSpaceHold } from "../lib/use-space-hold.js";
+import { inputReport, installInputProbe } from "../lib/input-probe.js";
 
 // Controls fade after the pointer has been still this long, and the pointer
 // hides with them. Paused playback and an open panel keep them up.
@@ -330,11 +331,14 @@ export default function Hud() {
   const series = player.mediaType === "series";
   // Main hides the pointer itself (CSS cursor alone does not in this window).
   useEffect(() => {
+    // What this page itself receives, for the diagnostic (counts only).
+    installInputProbe();
     const report = () =>
       call("hudIdle", {
         idle: !!player.active && !shown,
         active: !!player.active,
         videoId: player.videoId,
+        input: inputReport(),
       }).catch(() => {});
     report();
     if (!player.active) return;

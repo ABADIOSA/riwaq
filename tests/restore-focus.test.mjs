@@ -194,11 +194,14 @@ test("main's placement and re-checks follow the plan, and nothing restore-driven
   );
   // Every focus and every change of the HUD's order comes from the plan,
   // and the main window takes the front only through the plan's handoff.
+  // Round 5: the transfer and the handoff run inside core/transition.mjs
+  // runPlacement, only when the plan asks and the foreground read again
+  // right before still allows it (tests/transition.test.mjs).
   assert.equal(place.match(/hud\.focus\(\)/g).length, 1);
-  assert.match(place, /if \(plan\.focus\) hud\.focus\(\);/);
+  assert.match(place, /focus: \(\) => \{\n\s+try \{\n\s+hud\.focus\(\);/);
   assert.match(place, /applyHudOrder\(hud, plan, \{/);
   assert.equal(place.match(/handFront\(\)/g).length, 1);
-  assert.match(place, /if \(plan\.handoff\) handFront\(\);/);
+  assert.match(place, /if \(handoff\) handFront\(\);/);
   assert.doesNotMatch(place, /window\.focus\(\)/);
   assert.doesNotMatch(
     place,

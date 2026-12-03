@@ -162,7 +162,7 @@ test("main saves and shows positions without stalling the controls", () => {
   );
   assert.match(
     main,
-    /if \(!sameRect\(hud\.getBounds\(\), rect\)\) hud\.setBounds\(rect\);/,
+    /if \((?:rect && )?!sameRect\(hud\.getBounds\(\), rect\)\) hud\.setBounds\(rect\);/,
   );
   assert.match(main, /state: hudState\(client\.publicState\(\)\)/);
   assert.match(main, /if \(samePresence\(activity, lastActivity\)\) return;/);

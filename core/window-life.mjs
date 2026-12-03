@@ -250,6 +250,18 @@ export function frontRole({ handle, pid, main, hud, mpv, own } = {}) {
 export const RIWAQ_FRONT = Object.freeze(["hud", "main", "mpv"]);
 
 /**
+ * Whether the HUD may take the focus with `front` in front: inside Riwaq's
+ * window only from the main window; over MPV's own window from the main
+ * window or that MPV window. Never from the HUD itself (it has it), another
+ * program, one of Riwaq's dialogs or nothing. hudPolicy decides with it, and
+ * a placement asks it again with the foreground read right before the
+ * transfer (core/transition.mjs runPlacement).
+ */
+export function focusFrom({ separate = false, front = "none" } = {}) {
+  return separate ? front === "main" || front === "mpv" : front === "main";
+}
+
+/**
  * The HUD's whole lifecycle in one decision (0.58 round 4, docs/Riwaq-
  * v0.58.0-Claude-Remediation-Round4-Result-AR.md). Every placement asks it:
  * a player update, the HUD's load and heartbeat, the 400 ms follow-up of
@@ -344,7 +356,7 @@ export function hudPolicy({
       show: true,
       topmost: false,
       stack: visible && !topmost ? null : "owner",
-      focus: front === "main",
+      focus: focusFrom({ separate: false, front }),
       covered: false,
       handoff: false,
       reason: null,
@@ -354,7 +366,7 @@ export function hudPolicy({
       show: true,
       topmost: true,
       stack: "top",
-      focus: front !== "hud",
+      focus: focusFrom({ separate: true, front }),
       covered: true,
       handoff: false,
       reason: null,
