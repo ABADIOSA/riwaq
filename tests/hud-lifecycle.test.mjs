@@ -158,8 +158,22 @@ test("the Win32 foreground read is read-only and bounded to Riwaq's and its MPV'
   // No hooks, no activation of other windows, no input attachment.
   assert.doesNotMatch(
     host,
-    /SetWinEventHook|SetWindowsHookEx|SetForegroundWindow|AttachThreadInput|keybd_event|SendInput/,
+    /SetWinEventHook|SetWindowsHookEx|AttachThreadInput|keybd_event|SendInput/,
   );
+  // Round 6: the one activation is Riwaq's own MPV window, re-found for the
+  // viewing's process, shown and not minimised (activateMpvWindow), called
+  // only after mpvMayActivate read Riwaq in front; nothing else activates.
+  assert.equal(host.match(/SetForegroundWindow/g)?.length, 1);
+  assert.equal(host.match(/setForeground\(/g)?.length, 1);
+  const activate = host.slice(
+    host.indexOf("export function activateMpvWindow("),
+    host.indexOf("export class VideoHost"),
+  );
+  assert.match(
+    activate,
+    /const h = ownedMpvWindow\(pid\);\n\s+if \(!h \|\| !isVisible\(h\) \|\| isIconic\(h\)\) return "missing";\n\s+setForeground\(h\);/,
+  );
+  assert.match(activate, /foreground\(\) === h \? "activated" : "refused"/);
   // MPV's window is recognised by the viewing's own process only.
   assert.match(host, /if \(ownedBy\(h, pid\)\) \{/);
 });

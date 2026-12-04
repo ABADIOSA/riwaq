@@ -140,7 +140,9 @@ import {
   foregroundWindow,
   handleOf,
   processWindow,
-  showMpvQuietly,
+  mpvWindowState,
+  presentMpvWindow,
+  activateMpvWindow,
   dialogTopmost,
   windowExists,
   showSystemCursor,
@@ -3838,21 +3840,42 @@ app
         onEscape: () => {
           if (window.isFullScreen()) window.setFullScreen(false);
         },
-        // MPV's own window (0.58 round 5): who is in front at a start, a
-        // quiet start's window shown without activation, and the steps in
-        // the transition log. Windows only; elsewhere MPV starts as before.
+        // MPV's own window (0.58 rounds 5 and 6): who is in front, the
+        // window's state, its presentation without activation (it starts
+        // minimised), its activation while Riwaq holds the foreground, and
+        // the steps in the transition log. Windows only; elsewhere MPV
+        // starts as before.
         windowFront:
           process.platform === "win32"
             ? () => hudFront(separateNative())
             : null,
-        showWindow:
-          process.platform === "win32" ? (pid) => showMpvQuietly(pid) : null,
-        onWindow: (info) =>
+        windowState:
+          process.platform === "win32" ? (pid) => mpvWindowState(pid) : null,
+        presentWindow:
+          process.platform === "win32"
+            ? (pid, action) => presentMpvWindow(pid, action)
+            : null,
+        activateWindow:
+          process.platform === "win32" ? (pid) => activateMpvWindow(pid) : null,
+        // Native acceptance only (scripts/test-hud-order-native.mjs 12f).
+        presentDelayMs:
+          process.platform === "win32"
+            ? Number(process.env.RIWAQ_PRESENT_DELAY_MS) || 0
+            : 0,
+        onWindow: (info) => {
           transitions.add(info.kind, {
             ...info,
             hud: hudGeneration,
             view: player?.startToken || 0,
-          }),
+          });
+          // Presented: a dialog of Riwaq's in front is lifted and the HUD
+          // placed now, not at the next 400 ms follow.
+          if (
+            info.kind === "mpv-shown" &&
+            ["shown", "activated", "refused"].includes(info.result)
+          )
+            setTimeout(followFront, 0);
+        },
         onState: (s) => {
           if (!s.active && offline) offline.playing = "";
           // A new viewing, or the mini player opening or closing, decides the

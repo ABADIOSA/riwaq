@@ -179,12 +179,18 @@ test("runPlacement: a refused order neither moves the focus nor covers MPV's con
 
 test("mpvMayActivate: MPV's window may take the foreground only from Riwaq's own windows", () => {
   for (const front of ["main", "hud", "mpv"])
-    assert.equal(mpvMayActivate(front), true, front);
+    assert.equal(mpvMayActivate(front, front), true, front);
   for (const front of ["other", "riwaq", "none", undefined, ""])
-    assert.equal(mpvMayActivate(front), false, String(front));
-  // Read again right before the spawn: a viewer who moved to another
-  // program (or a dialog of Riwaq's that came up) meanwhile gets a quiet
-  // start; the old MPV's exit leaving nothing in front keeps the answer.
+    assert.equal(mpvMayActivate(front, front), false, String(front));
+  // Round 6: the second read is the one made at presentation. Without it
+  // (never read, or unreadable) the window is never brought forward.
+  for (const front of ["main", "hud", "mpv"]) {
+    assert.equal(mpvMayActivate(front), false, `${front}, no second read`);
+    assert.equal(mpvMayActivate(front, null), false, `${front}, unreadable`);
+  }
+  // Read again at presentation: a viewer who moved to another program (or
+  // a dialog of Riwaq's that came up) meanwhile gets a quiet start; the
+  // old MPV's exit leaving nothing in front keeps the answer.
   assert.equal(mpvMayActivate("mpv", "none"), true);
   assert.equal(mpvMayActivate("hud", "main"), true);
   assert.equal(mpvMayActivate("main", "other"), false);

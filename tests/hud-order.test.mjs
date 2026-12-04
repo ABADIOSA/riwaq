@@ -589,18 +589,28 @@ test("scenario 12 — a separate viewing replaced by an embedded one while anoth
 
 /**
  * electron/player.mjs's start of a separate viewing, over the model: the
- * foreground read as the start is asked for and again right before the
- * spawn (core/transition.mjs mpvMayActivate), the old MPV leaving, and the
- * new MPV's first show. MPV 0.41.0 makes its window hidden, puts it in the
- * topmost band without activation and then calls ShowWindow(SW_SHOW)
- * (w32_common.c update_window_state); the model takes the worst case Codex
- * saw, that this first show activates. A quiet start spawns with
- * windowsHide, so that first show is SW_HIDE (the STARTUPINFO rule, an
- * assumption not yet verified on Windows), and Riwaq shows the window with
- * SW_SHOWNA after MPV's idle reply. `rule: false` is the 0.58 round-4
- * start, which always let MPV activate.
+ * foreground read as the start is asked for, the old MPV leaving, MPV's
+ * own window, and Riwaq's presentation of it.
+ *
+ * - `round4`: MPV's first show activated its window, always.
+ * - `round5`: the decision was made before the spawn (the second read)
+ *   and MPV was spawned with windowsHide. MPV 0.41.0 shows a window that
+ *   is not visible with ShowWindow(SW_SHOW) at every configuration
+ *   (w32_common.c update_window_state), so the hidden window came back
+ *   with SW_SHOW and took the foreground whatever had been decided:
+ *   Codex's round 6 runs, and his run of MPV alone (shown and activated
+ *   on the same tick, before MPV answered idle).
+ * - `round6` (the default): MPV's window starts minimised
+ *   (`--window-minimized`, SW_SHOWMINNOACTIVE: never activates, never in
+ *   front); Riwaq restores it without activation (SW_SHOWNOACTIVATE) and
+ *   brings it forward only if mpvMayActivate allows it from the front
+ *   read at presentation.
+ *
+ * `meanwhile` runs between the request and the spawn, `afterSpawn` between
+ * the spawn and the presentation (scenario 12f: the interval after the
+ * last read that round 5 still left to MPV).
  */
-function startSeparate(s, { rule = true, meanwhile } = {}) {
+function startSeparate(s, { mode = "round6", meanwhile, afterSpawn } = {}) {
   const { d } = s;
   const atRequest = roleOf(s, d.fg);
   if (s.mpv) {
@@ -609,12 +619,28 @@ function startSeparate(s, { rule = true, meanwhile } = {}) {
   }
   meanwhile?.();
   const atSpawn = roleOf(s, d.fg);
-  const quiet = rule && !mpvMayActivate(atRequest, atSpawn);
   const mpv = d.win("mpv", { topmost: true, visible: false });
   s.mpv = mpv;
   s.separate = true;
-  mpv.visible = true; // MPV's SW_SHOW, or Riwaq's SW_SHOWNA when quiet
-  if (!quiet) d.activate(mpv);
+  if (mode === "round4") {
+    mpv.visible = true;
+    d.activate(mpv);
+    return false;
+  }
+  if (mode === "round5") {
+    const quiet = !mpvMayActivate(atRequest, atSpawn);
+    afterSpawn?.();
+    // MPV's next configuration finds the window hidden: SW_SHOW.
+    mpv.visible = true;
+    d.activate(mpv);
+    return quiet;
+  }
+  // Minimised: not on screen, never in front, whatever happens meanwhile.
+  afterSpawn?.();
+  const atPresent = roleOf(s, d.fg);
+  const quiet = !mpvMayActivate(atRequest, atPresent);
+  mpv.visible = true; // SW_SHOWNOACTIVATE: restored in its band, not active
+  if (!quiet) d.activate(mpv); // SetForegroundWindow, from Riwaq in front
   return quiet;
 }
 
@@ -648,7 +674,7 @@ test("round 5, P1: a separate viewing started behind another program never takes
   before.d.activate(before.app);
   before.wanted = false;
   before.place();
-  startSeparate(before, { rule: false });
+  startSeparate(before, { mode: "round4" });
   assert.equal(before.d.fg, before.mpv, "the model reproduces scenario 12");
 
   for (const from of ["separate", "embedded"])
@@ -700,6 +726,67 @@ test("round 5, P1: a separate viewing started behind another program never takes
   // from Riwaq's own window, and the HUD comes over it.
   const fromRiwaq = desktop({ separate: false });
   assert.equal(startSeparate(fromRiwaq), false);
+  assert.equal(fromRiwaq.d.fg, fromRiwaq.mpv);
+  placeNow(fromRiwaq);
+  assert.equal(fromRiwaq.d.fg, fromRiwaq.hud);
+  assert.equal(fromRiwaq.d.hit(fromRiwaq.control), "hud");
+});
+
+test("round 6, P1: MPV's own show can no longer take the foreground; only Riwaq's presentation decides, from the front it reads then", () => {
+  // Round 5 reproduced: decided quiet before the spawn, and still MPV's
+  // later SW_SHOW took the program's foreground (Codex's scenario 12).
+  const r5 = desktop({ separate: true });
+  r5.app.topmost = false;
+  r5.d.activate(r5.app);
+  assert.equal(startSeparate(r5, { mode: "round5" }), true);
+  assert.equal(r5.d.fg, r5.mpv, "the model reproduces round 5's theft");
+  // And 12f: asked from Riwaq, the viewer leaves after the spawn.
+  const r5f = desktop({ separate: false });
+  r5f.app.topmost = false;
+  startSeparate(r5f, {
+    mode: "round5",
+    afterSpawn: () => r5f.d.activate(r5f.app),
+  });
+  assert.equal(r5f.d.fg, r5f.mpv, "round 5 lost 12f too");
+
+  // Round 6: behind another program, from either layout, once or twice in
+  // a row (a replacement's minimised window is equally inert).
+  for (const from of ["separate", "embedded"])
+    for (const rapid of [false, true]) {
+      const s = desktop({ separate: from === "separate" });
+      s.app.topmost = false;
+      s.d.activate(s.app);
+      placeNow(s);
+      assert.equal(startSeparate(s), true, from);
+      if (rapid) assert.equal(startSeparate(s), true, `${from}, replaced`);
+      for (let i = 0; i < 5; i++) placeNow(s);
+      assert.equal(s.d.fg, s.app, `${from}: the program keeps the foreground`);
+      assert.equal(s.hud.visible, false, `${from}: the HUD stays withdrawn`);
+    }
+  // 12f: asked from Riwaq, the viewer leaves between the spawn and the
+  // presentation: the read at presentation sees the program.
+  for (const leaveTo of ["app", "dialog"]) {
+    const s = desktop({ separate: false });
+    s.app.topmost = false;
+    const dialog =
+      leaveTo === "dialog"
+        ? Object.assign(s.d.win("dialog", { owner: s.main }), { riwaq: true })
+        : null;
+    if (dialog) s.d.activate(s.main);
+    const quiet = startSeparate(s, {
+      afterSpawn: () => s.d.activate(leaveTo === "app" ? s.app : dialog),
+    });
+    assert.equal(quiet, true, leaveTo);
+    assert.equal(
+      s.d.fg,
+      leaveTo === "app" ? s.app : dialog,
+      `${leaveTo} keeps the foreground`,
+    );
+  }
+  // Asked from Riwaq and still there at presentation: MPV is brought
+  // forward and the HUD comes over it with the first click.
+  const fromRiwaq = desktop({ separate: false });
+  assert.equal(startSeparate(fromRiwaq, { afterSpawn: () => {} }), false);
   assert.equal(fromRiwaq.d.fg, fromRiwaq.mpv);
   placeNow(fromRiwaq);
   assert.equal(fromRiwaq.d.fg, fromRiwaq.hud);

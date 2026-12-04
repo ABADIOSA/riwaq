@@ -691,11 +691,26 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   };
   for (const name of ["handleOf", "foregroundWindow", "processWindow"])
     assert.doesNotMatch(body(name), /move\(|setStyle\(|show(Async)?\(/);
-  // Round 5's one write to MPV's window: Riwaq's own MPV, started quietly,
-  // shown without activation (SW_SHOWNA), never moved or restyled.
-  const quiet = body("showMpvQuietly");
-  assert.match(quiet, /showAsync\(mpvWindow, 8\)/);
-  assert.doesNotMatch(quiet, /move\(|setStyle\(|show\(/);
+  // Round 6's writes to MPV's window: Riwaq's own MPV, started minimised,
+  // restored without activation (SW_SHOWNOACTIVATE) or, hidden, shown
+  // without it (SW_SHOWNA), never moved or restyled, posted so MPV's
+  // thread is never waited on; and brought forward only by
+  // activateMpvWindow (tests/hud-lifecycle.test.mjs).
+  const present = body("presentMpvWindow");
+  assert.match(present, /const h = ownedMpvWindow\(pid\);/);
+  assert.match(
+    present,
+    /if \(!isIconic\(h\)\) return "unchanged";\n\s+return showAsync\(h, 4\)/,
+  );
+  assert.match(
+    present,
+    /if \(isVisible\(h\) \|\| isIconic\(h\)\) return "unchanged";\n\s+return showAsync\(h, 8\)/,
+  );
+  assert.doesNotMatch(present, /move\(|setStyle\(|show\(|setForeground\(/);
+  assert.doesNotMatch(
+    body("mpvWindowState"),
+    /move\(|setStyle\(|show(Async)?\(/,
+  );
   // And one of Riwaq's own windows (a dialog in front) lifted into the
   // topmost band or lowered from it, never activated, never another
   // process's window (core/transition.mjs dialogLift).
@@ -703,10 +718,7 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   assert.match(lift, /processOf\(handle\) !== process\.pid/);
   assert.match(lift, /0x0010/); // SWP_NOACTIVATE
   assert.doesNotMatch(lift, /move\(|setStyle\(|show(Async)?\(/);
-  assert.doesNotMatch(
-    host,
-    /SetForegroundWindow|SetWinEventHook|AttachThreadInput/,
-  );
+  assert.doesNotMatch(host, /SetWinEventHook|AttachThreadInput/);
   const hudPage = read("../src/components/Hud.jsx");
   assert.match(hudPage, /player\.separate && SEPARATE_HIDDEN\.has\(id\)/);
   const player = read("../electron/player.mjs");

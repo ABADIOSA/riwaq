@@ -30,10 +30,15 @@ export const TRANSITION_LIMIT = 80;
 
 const KINDS = new Set([
   // A start of MPV: its layout, who asked (viewer or internal), who was in
-  // front at the spawn, and whether MPV may activate its own window.
+  // front as it was asked for, and whether MPV may activate its own window
+  // (false for every separate start on Windows since round 6: it starts
+  // minimised and Riwaq presents it).
   "start",
-  // MPV's own window shown by Riwaq without activation (a quiet start):
-  // shown, already shown, missing (not found in time) or gone (superseded).
+  // MPV's own window presented by Riwaq (round 6): restored or shown
+  // without activation, then activated only if Riwaq still held the
+  // foreground (`activate`). Results: shown, activated, refused (Windows
+  // kept another window in front), unconfirmed (no successful idle
+  // answer), missing (not found in time), gone (superseded).
   "mpv-shown",
   "hud-created",
   "hud-closed",
@@ -164,26 +169,70 @@ export function runPlacement(gate, env) {
 }
 
 /**
- * Whether MPV may activate its own window at a start: only when Riwaq (its
- * main window, the HUD or the viewing's MPV) held the foreground as the
- * start was asked for, and still does right before the spawn, so the
- * foreground passes from Riwaq to Riwaq's own player. Between the two reads
- * the old MPV may have gone and left nothing in front ("none"), which keeps
- * the first answer. With another program or one of Riwaq's dialogs in front
- * at either read, MPV's window is shown without activation (a quiet start):
- * MPV 0.41.0 shows its window with ShowWindow(SW_SHOW) at its first
- * configuration, which activates it, and has no option against that on
- * Windows (`--focus-on` is macOS-only).
+ * Whether Riwaq may bring its own MPV window to the foreground once that
+ * window is shown: only when Riwaq (its main window, the HUD or the
+ * viewing's MPV) held the foreground as the start was asked for, and still
+ * does at the moment of presentation (`now`, read right before the call),
+ * so the foreground passes from Riwaq to Riwaq's own player. The old MPV
+ * may have gone and left nothing in front ("none"), which keeps the first
+ * answer. Another program, one of Riwaq's dialogs, or a front that could
+ * not be read (null, or no second read at all) at either read: MPV's
+ * window is shown without activation.
+ *
+ * Round 6 (Codex's native runs): the decision used to be made before the
+ * spawn and handed to MPV, whose own first show then activated whatever
+ * the foreground had become meanwhile. MPV 0.41.0 shows its window with
+ * ShowWindow(SW_SHOW) whenever it is not visible (w32_common.c
+ * update_window_state, at every configuration), which activates it, and
+ * has no option against that on Windows (`--focus-on` is macOS-only). So
+ * MPV's own window now never activates itself (`--window-minimized`, see
+ * `presentAction`), and this rule is asked at presentation, not at spawn.
  *
  * Who asked (the viewer or Riwaq itself: autoplay, a failover, a reconnect)
  * is not part of the rule: a viewer's play is asked from Riwaq's own
  * window, so it is in front then; an internal restart behind another
  * program is not.
  */
-export function mpvMayActivate(atRequest, atSpawn = atRequest) {
+export function mpvMayActivate(atRequest, now) {
   const riwaq = (front) =>
     front === "main" || front === "hud" || front === "mpv";
-  return riwaq(atRequest) && (riwaq(atSpawn) || atSpawn === "none");
+  return riwaq(atRequest) && (riwaq(now) || now === "none");
+}
+
+/**
+ * One step of presenting a separate viewing's MPV window (0.58 round 6).
+ *
+ * MPV 0.41.0 (w32_common.c) creates its own window hidden, and at each
+ * configuration (`update_window_state`) shows it if it is not visible:
+ * with SW_SHOW, which activates it, unless `--window-minimized` is on, when
+ * the show is SW_SHOWMINNOACTIVE, which never activates. Every separate
+ * start on Windows therefore asks MPV for a minimised window, and Riwaq
+ * restores it without activation (SW_SHOWNOACTIVATE). Once it is visible,
+ * MPV finds it so and never shows it again (`is_visible`). Hiding the
+ * window, round 5's approach, cannot hold: MPV shows a hidden window again
+ * at its next configuration, with SW_SHOW.
+ *
+ * `window` is MPV's window as Win32 reports it (`{ visible, minimized }`),
+ * or null when it is not found yet. `idle` is whether MPV answered its
+ * idle-active request successfully: the core thread runs the idle
+ * window's configuration synchronously (player/video.c
+ * handle_force_window, vo_reconfig through mp_dispatch_run) before it
+ * reads any IPC request, so after that answer MPV's own first show has
+ * happened.
+ *
+ * Answers: "wait" (nothing to do yet), "restore" (minimised: MPV's own
+ * first show has happened, since only a show minimises), "show" (hidden
+ * after MPV's first show, which only a STARTUPINFO override that turned it
+ * into SW_HIDE could cause: shown with SW_SHOWNA, which Codex's A2 run saw
+ * leave the foreground alone), or "shown" (visible and not minimised).
+ * A hidden window before the idle answer is never touched: Riwaq's show
+ * could otherwise be the first ShowWindow of MPV's process.
+ */
+export function presentAction({ window = null, idle = false } = {}) {
+  if (!window) return "wait";
+  if (window.minimized) return "restore";
+  if (!window.visible) return idle ? "show" : "wait";
+  return "shown";
 }
 
 /**

@@ -68,6 +68,12 @@ const isIconic = user32.func("bool __stdcall IsIconic(void *h)");
 // block on the hung thread itself (issue #162).
 const isHung = user32.func("bool __stdcall IsHungAppWindow(void *h)");
 const foreground = user32.func("void * __stdcall GetForegroundWindow()");
+// Only for Riwaq's own MPV, only while Riwaq holds the foreground
+// (activateMpvWindow). Windows itself refuses it from a process that does
+// not hold the foreground.
+const setForeground = user32.func(
+  "bool __stdcall SetForegroundWindow(void *h)",
+);
 // The same SetWindowPos with an integer "insert after" (HWND_TOPMOST is -1,
 // HWND_NOTOPMOST -2), for lifting one of Riwaq's own dialogs (dialogTopmost).
 const order = user32.func(
@@ -137,9 +143,11 @@ let mpvWindow = null;
  * MPV's own top-level window for true HDR (core/player-tuning.mjs
  * separateWindow), matched by its process: MPV registers the window class
  * "mpv". Returns its client area in physical screen pixels, or null. Only
- * read here; Riwaq never moves or styles another program's window. The one
- * write to MPV's window, `showMpvQuietly`, shows Riwaq's own MPV without
- * activation at a quiet start (as `syncChild` shows the embedded one).
+ * read here; Riwaq never moves or styles another program's window. The
+ * writes to MPV's window are `presentMpvWindow` (Riwaq's own MPV, started
+ * minimised, restored or shown without activation, as `syncChild` shows
+ * the embedded one) and `activateMpvWindow` (that window brought forward
+ * only while Riwaq itself holds the foreground).
  */
 export function processWindow(pid) {
   if (!pid) return null;
@@ -174,21 +182,62 @@ export function processWindow(pid) {
 }
 
 /**
- * A quiet start (core/transition.mjs mpvMayActivate, electron/player.mjs
- * showQuietly): MPV was spawned with its first ShowWindow turned into
- * SW_HIDE (STARTUPINFO, Node's `windowsHide`), so its window exists but is
- * hidden. Riwaq shows it with SW_SHOWNA before the file is loaded; MPV then
- * finds it visible (w32_common.c update_window_state) and does not call
- * ShowWindow(SW_SHOW) again, which would activate it. Returns "shown",
- * "visible" (already shown), "minimized" or "missing".
+ * MPV's own window of this process right now, re-found and re-checked
+ * (it exists and belongs to `pid`), or null. A handle a retired MPV left
+ * behind, or one Windows gave to another window since, is never used.
  */
-export function showMpvQuietly(pid) {
-  const native = processWindow(pid);
-  if (!native) return "missing";
-  if (native.visible) return "visible";
-  if (native.minimized) return "minimized";
-  showAsync(mpvWindow, 8); // SW_SHOWNA
-  return "shown";
+function ownedMpvWindow(pid) {
+  if (!pid || !processWindow(pid)) return null;
+  const h = mpvWindow;
+  return h && isWindow(h) && ownedBy(h, pid) ? h : null;
+}
+
+/**
+ * MPV's window as core/transition.mjs presentAction reads it:
+ * `{ visible, minimized }`, or null when this process has none yet.
+ */
+export function mpvWindowState(pid) {
+  const h = ownedMpvWindow(pid);
+  if (!h) return null;
+  return { visible: !!isVisible(h), minimized: !!isIconic(h) };
+}
+
+/**
+ * Presents a separate viewing's MPV window without activating it (0.58
+ * round 6, core/transition.mjs presentAction): "restore" a minimised one
+ * with SW_SHOWNOACTIVATE (to its full screen place, which MPV set before
+ * minimising it), or "show" a hidden one with SW_SHOWNA. The window's state
+ * is read again right before the call, so a window that changed meanwhile
+ * (the viewer restored it, MPV showed it) is left alone. Posted
+ * (ShowWindowAsync): MPV's thread is never waited on. Returns "queued",
+ * "unchanged" (no longer in the state the action is for) or "missing".
+ */
+export function presentMpvWindow(pid, action) {
+  const h = ownedMpvWindow(pid);
+  if (!h) return "missing";
+  if (action === "restore") {
+    if (!isIconic(h)) return "unchanged";
+    return showAsync(h, 4) ? "queued" : "unchanged"; // SW_SHOWNOACTIVATE
+  }
+  if (action === "show") {
+    if (isVisible(h) || isIconic(h)) return "unchanged";
+    return showAsync(h, 8) ? "queued" : "unchanged"; // SW_SHOWNA
+  }
+  return "unchanged";
+}
+
+/**
+ * Brings Riwaq's own MPV window (this process, shown, not minimised) to the
+ * foreground. Called only when core/transition.mjs mpvMayActivate allows it
+ * from a foreground read made right before; Windows refuses it in any case
+ * unless Riwaq's process holds the foreground. The result is read back
+ * from Windows: "activated", "refused" or "missing".
+ */
+export function activateMpvWindow(pid) {
+  const h = ownedMpvWindow(pid);
+  if (!h || !isVisible(h) || isIconic(h)) return "missing";
+  setForeground(h);
+  return foreground() === h ? "activated" : "refused";
 }
 
 export class VideoHost {

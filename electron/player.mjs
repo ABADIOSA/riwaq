@@ -15,7 +15,7 @@ import {
 import { seekAmount } from "../core/hotkeys.mjs";
 import { SurfaceWatch } from "../core/surface.mjs";
 import { MpvHangProbe } from "../core/window-life.mjs";
-import { mpvMayActivate } from "../core/transition.mjs";
+import { mpvMayActivate, presentAction } from "../core/transition.mjs";
 import {
   restartCommands,
   restartPoint,
@@ -86,6 +86,11 @@ export function playerArgs({
   bufferMiB = 512,
   deferLoad = false,
   shaders,
+  // MPV's own window starts minimised (separate layout on Windows, 0.58
+  // round 6): its first show is then SW_SHOWMINNOACTIVE, which never takes
+  // the foreground, and Riwaq presents it (core/transition.mjs
+  // presentAction).
+  minimized = false,
 }) {
   const args = [
     "--no-config",
@@ -186,6 +191,11 @@ export function playerArgs({
       "--ontop=yes",
       "--cursor-autohide=1000",
       "--script-opts=osc-visibility=auto,osc-layout=bottombar,osc-windowcontrols=yes,osc-hidetimeout=1800,osc-idlescreen=no",
+      // w32_common.c update_window_state shows a window that is not visible
+      // with SW_SHOW (activating) unless this is on, when it uses
+      // SW_SHOWMINNOACTIVE. MPV's full screen place is set before that
+      // first show, so restoring the window puts it there.
+      ...(minimized ? ["--window-minimized=yes"] : []),
     );
   else if (host) args.push(`--wid=${host}`);
   if (inputConf) args.push(`--input-conf=${inputConf}`);
@@ -251,10 +261,18 @@ export function cancelledStart(message = "بدأ تشغيل مصدر آخر") {
   return error;
 }
 export const LOAD_REPLY_MS = 20000;
-// A quiet start waits for MPV's idle window as long as a load would, then
-// looks for the window this many times, 100 ms apart.
+// A separate start waits for MPV's idle answer as long as a load would,
+// then presents MPV's window: up to this many looks, 100 ms apart, before
+// the file loads; the 400 ms follow (keepShown) goes on after that.
 export const QUIET_REPLY_MS = LOAD_REPLY_MS;
 export const QUIET_SHOW_TRIES = 20;
+// Presentation requests (ShowWindowAsync) for one start: the first ones at
+// most every PRESENT_RETRY_MS while the window is still minimised or
+// hidden, then at most every PRESENT_BACKOFF_MS, until it is shown or the
+// viewing ends. A window never shown stays reachable from the taskbar.
+export const PRESENT_FAST = 6;
+export const PRESENT_RETRY_MS = 300;
+export const PRESENT_BACKOFF_MS = 3000;
 
 /** How often a change of position alone reaches the interface. */
 export const POSITION_MS = 250;
@@ -335,22 +353,40 @@ export class Player {
     shaderLibrary,
     spawnProcess = spawn,
     connectSocket = (pipe) => net.createConnection(pipe),
-    // MPV's own window (the separate layout) on Windows (0.58 round 5):
-    // who is in front (core/window-life.mjs frontRole), showing a quietly
-    // started MPV's window without activation (electron/video-host.mjs
-    // showMpvQuietly), and the transition log. Absent elsewhere.
+    // MPV's own window (the separate layout) on Windows (0.58 rounds 5
+    // and 6): who is in front (core/window-life.mjs frontRole), the
+    // window's state, its presentation without activation and its
+    // activation (electron/video-host.mjs mpvWindowState,
+    // presentMpvWindow, activateMpvWindow), and the transition log. Absent
+    // elsewhere, where MPV starts as before.
     windowFront = null,
-    showWindow = null,
+    windowState = null,
+    presentWindow = null,
+    activateWindow = null,
     onWindow = null,
+    // Native acceptance only (RIWAQ_PRESENT_DELAY_MS, read by main): how
+    // long a separate start holds MPV's minimised window before presenting
+    // it, so scripts/test-hud-order-native.mjs can switch programs inside
+    // that interval (scenario 12f). Waiting only keeps the window
+    // minimised, which never activates; 0 everywhere else.
+    presentDelayMs = 0,
   }) {
     this.spawnProcess = spawnProcess;
     this.connectSocket = connectSocket;
     this.windowFront = windowFront;
-    this.showWindow = showWindow;
+    this.windowState = windowState;
+    this.presentWindow = presentWindow;
+    this.activateWindow = activateWindow;
     this.onWindow = onWindow;
-    // The MPV started quietly, once its window may be shown (keepShown).
-    this.quietChild = null;
-    this.quietReady = null;
+    this.presentDelayMs = Math.min(
+      Math.max(Number(presentDelayMs) || 0, 0),
+      5000,
+    );
+    // The separate start whose minimised window Riwaq presents (round 6):
+    // its process, start token, the front as it was asked for, whether MPV
+    // answered idle, and whether it is presented. One at a time; a newer
+    // start or a stop replaces or retires it.
+    this.presenting = null;
     // Corrections to MPV's window inside the surface (core/surface.mjs).
     this.surfaceWatch = new SurfaceWatch();
     // Whether MPV's window thread stopped pumping, reported only (issue
@@ -421,8 +457,9 @@ export class Player {
     // MPV, and only the newest may spawn, or the older one would keep
     // playing into the surface with nothing owning it.
     // Who is in front as the start is asked for, before the old MPV goes
-    // (its window still counts as Riwaq's): MPV's own window may take the
-    // foreground only from Riwaq (core/transition.mjs mpvMayActivate).
+    // (its window still counts as Riwaq's): MPV's own window may be brought
+    // to the foreground only from Riwaq, and only if Riwaq still holds it
+    // when the window is presented (core/transition.mjs mpvMayActivate).
     const frontAtRequest = separate ? this.front() : null;
     const token = (this.startToken = (this.startToken || 0) + 1);
     await this.stop({ cancelStart: false });
@@ -527,24 +564,26 @@ export class Player {
     // MPV creates its window at the surface's size of the moment: give the
     // hidden surface its size first, so that window never starts at 1×1.
     if (!separate) this.host?.prepare?.();
-    // A quiet start (0.58 round 5): MPV's own window, shown by MPV with
-    // ShowWindow(SW_SHOW) at its first configuration, would take the
-    // foreground from another program when a viewing is replaced behind it
-    // (autoplay, a failover, a reconnect). MPV 0.41.0 has no option against
-    // that on Windows. Unless Riwaq is in front, MPV starts with its first
-    // ShowWindow turned into SW_HIDE (STARTUPINFO, `windowsHide`), and
-    // Riwaq shows its window without activation before the file loads
-    // (showQuietly). The front is read again here, right before the spawn.
-    // Where the front cannot be read (not Windows, a failed read), MPV
-    // starts as before.
-    const frontAtSpawn = separate ? this.front() : null;
-    const quiet =
-      separate &&
-      frontAtRequest !== null &&
-      frontAtSpawn !== null &&
-      !!this.showWindow &&
-      !mpvMayActivate(frontAtRequest, frontAtSpawn);
-    this.quietReady = null;
+    // MPV's own window (the separate layout) on Windows, 0.58 round 6.
+    // MPV 0.41.0 shows a window that is not visible with SW_SHOW, which
+    // activates it, at every configuration (w32_common.c
+    // update_window_state), so round 5's hidden start could not hold: MPV
+    // showed the window again at its next configuration and took the
+    // foreground from the program in front (Codex's round 6 runs, and his
+    // run of MPV alone). Now MPV's window starts minimised
+    // (`--window-minimized`: its first show is SW_SHOWMINNOACTIVE, which
+    // never activates) and Riwaq presents it (presentAtStart, keepShown):
+    // restored without activation, then brought to the foreground only if
+    // Riwaq still holds it at that moment (core/transition.mjs
+    // mpvMayActivate, read then, never a decision cached from before the
+    // spawn). `windowsHide` stays on for it: Windows applies the launcher's
+    // show command only to a process's first SW_SHOW or SW_SHOWNORMAL (not
+    // to SW_SHOWMINNOACTIVE), and should it apply anyway, SW_HIDE leaves the
+    // window hidden for Riwaq to show without activation, where Node's
+    // default (SW_SHOWDEFAULT) would show and activate it. Without a
+    // presenter (not Windows), MPV starts as before.
+    const present = separate && !!this.presentWindow && !!this.windowState;
+    this.presenting = null;
     const child = this.spawnProcess(
       executable,
       playerArgs({
@@ -565,21 +604,32 @@ export class Player {
         bufferMiB,
         deferLoad: true,
         shaders: glsl.files,
+        minimized: present,
       }),
       // MPV is a GUI process. SW_HIDE can also hide its child video window;
-      // the host owns visibility of embedded playback. Only a quiet start of
-      // MPV's own window passes it (above).
-      { windowsHide: quiet, stdio: "ignore", shell: false },
+      // the host owns visibility of embedded playback. Only a minimised
+      // start of MPV's own window passes it (above).
+      { windowsHide: present, stdio: "ignore", shell: false },
     );
     this.child = child;
-    this.quietChild = quiet ? child : null;
+    if (present)
+      this.presenting = {
+        child,
+        token,
+        intent: frontAtRequest,
+        idle: false,
+        done: false,
+        requests: 0,
+        lastRequest: 0,
+        began: Date.now(),
+      };
     if (separate)
       this.onWindow?.({
         kind: "start",
         mode: "separate",
         origin: safe ? "restart" : "play",
-        front: frontAtSpawn || "none",
-        activate: !quiet,
+        front: frontAtRequest || "none",
+        activate: !present,
       });
     this.hangProbe.begin({ session: token, pid: child.pid });
     let processError = false;
@@ -595,6 +645,8 @@ export class Player {
       this.onState(this.state);
     });
     child.once("exit", () => {
+      // Its window is never presented or activated after this.
+      if (this.presenting?.child === child) this.presenting = null;
       if (this.child !== child) return;
       this.save();
       this.child = null;
@@ -661,8 +713,8 @@ export class Player {
     // the idle MPV so the file never plays a moment it should not.
     if (resume)
       for (const command of restartCommands(resume)) this.send(command);
-    if (quiet) {
-      await this.showQuietly(child, token);
+    if (present) {
+      await this.presentAtStart(child, token);
       if (token !== this.startToken) throw cancelledStart();
       if (this.child !== child) throw new Error("بدأ تشغيل مصدر آخر");
     }
@@ -688,61 +740,142 @@ export class Player {
     }
   }
   /**
-   * A quiet start's window, shown without activation before the file
-   * loads. MPV answers its first request only after its idle loop made the
-   * forced window (player/playloop.c idle_loop → handle_force_window →
-   * vo_reconfig → w32_common.c update_window_state, whose first ShowWindow
-   * the STARTUPINFO turned into SW_HIDE), so the window exists by then and
-   * MPV's own first show is behind it: Riwaq's SW_SHOWNA is never the first
-   * ShowWindow of MPV's process. Bounded: about two seconds of looking for
-   * the window after that reply.
+   * Whether `p` is still the presentation of the start that owns MPV now:
+   * the same process, start token and viewing, and a process that has not
+   * exited or been killed. A retired MPV's window is never presented,
+   * restored or activated.
    */
-  async showQuietly(child, token) {
-    const began = Date.now();
-    await this.request(["get_property", "idle-active"], QUIET_REPLY_MS);
-    const gone = () => token !== this.startToken || this.child !== child;
-    let result = "gone";
-    for (let i = 0; i < QUIET_SHOW_TRIES && !gone(); i++) {
-      if (i) await new Promise((resolve) => setTimeout(resolve, 100));
-      if (gone()) break;
-      try {
-        result = this.showWindow(child.pid);
-      } catch {
-        result = "missing";
-      }
-      if (result !== "missing") break;
+  presentationLive(p, child = p?.child) {
+    return (
+      !!p &&
+      p === this.presenting &&
+      p.child === child &&
+      p.child === this.child &&
+      p.token === this.startToken &&
+      !p.child.killed &&
+      p.child.exitCode == null &&
+      p.child.signalCode == null &&
+      !!this.state.active
+    );
+  }
+  /**
+   * A separate start's minimised window, presented before the file loads.
+   * MPV's idle answer must succeed and say it is idle (core/transition.mjs
+   * presentAction: by then MPV's own first show has happened); a failed or
+   * timed-out request is never taken for that. Then up to QUIET_SHOW_TRIES
+   * looks, 100 ms apart. The follow (keepShown) goes on with a window that
+   * is not presented by then.
+   */
+  async presentAtStart(child, token) {
+    const p = this.presenting;
+    const reply = await this.query(
+      ["get_property", "idle-active"],
+      QUIET_REPLY_MS,
+    );
+    if (!this.presentationLive(p, child) || p.token !== token) {
+      this.onWindow?.({ kind: "mpv-shown", result: "gone", ms: 0 });
+      return "gone";
     }
-    if (gone()) result = "gone";
-    else this.quietReady = child;
-    this.onWindow?.({ kind: "mpv-shown", result, ms: Date.now() - began });
+    p.idle = reply.ok && reply.data === true;
+    if (this.presentDelayMs) {
+      await new Promise((resolve) => setTimeout(resolve, this.presentDelayMs));
+      if (!this.presentationLive(p, child)) {
+        this.onWindow?.({ kind: "mpv-shown", result: "gone", ms: 0 });
+        return "gone";
+      }
+    }
+    let result = "waiting";
+    for (let i = 0; i < QUIET_SHOW_TRIES && !p.done; i++) {
+      if (i) await new Promise((resolve) => setTimeout(resolve, 100));
+      if (!this.presentationLive(p, child)) {
+        this.onWindow?.({ kind: "mpv-shown", result: "gone", ms: 0 });
+        return "gone";
+      }
+      result = this.presentStep(p);
+    }
+    if (!p.done)
+      this.onWindow?.({
+        kind: "mpv-shown",
+        result: !p.idle
+          ? "unconfirmed"
+          : result === "waiting"
+            ? "missing"
+            : "pending",
+        ms: Date.now() - p.began,
+        count: p.requests,
+      });
+    return result;
+  }
+  /**
+   * One step (core/transition.mjs presentAction): wait, ask Windows to
+   * restore or show the window without activation (throttled), or, once it
+   * is shown, decide its activation from who is in front now.
+   */
+  presentStep(p) {
+    let window = null;
+    try {
+      window = this.windowState(p.child.pid);
+    } catch {
+      window = null;
+    }
+    const action = presentAction({ window, idle: p.idle });
+    if (action === "wait") return "waiting";
+    if (action === "restore" || action === "show") {
+      const now = Date.now();
+      const gap =
+        p.requests < PRESENT_FAST ? PRESENT_RETRY_MS : PRESENT_BACKOFF_MS;
+      if (p.requests && now - p.lastRequest < gap) return "presenting";
+      p.requests += 1;
+      p.lastRequest = now;
+      try {
+        this.presentWindow(p.child.pid, action);
+      } catch {
+        /* Not found or refused: looked at again at the next step. */
+      }
+      return "presenting";
+    }
+    // Shown (by Riwaq, or by the viewer from the taskbar): presented once,
+    // and never restored again, so a window the viewer minimises later
+    // stays minimised.
+    p.done = true;
+    const front = this.front();
+    const activate = mpvMayActivate(p.intent, front);
+    let result = "shown";
+    if (activate && this.activateWindow) {
+      try {
+        result = this.activateWindow(p.child.pid);
+      } catch {
+        result = "refused";
+      }
+    }
+    this.onWindow?.({
+      kind: "mpv-shown",
+      result,
+      activate,
+      front: front || "none",
+      ms: Date.now() - p.began,
+      count: p.requests,
+    });
     return result;
   }
   /**
    * Main calls this with each follow of MPV's window (every 400 ms): a
-   * quietly started window that MPV created late, or that is hidden, is
-   * shown without activation, never one the viewer minimised, and only
-   * after showQuietly's reply (never before MPV's own first show).
+   * separate start's window that is not presented yet (MPV made it late,
+   * the start's looks ran out, Windows did not restore it) is presented,
+   * for the current start only. Never a window already presented: one the
+   * viewer minimised stays minimised.
    */
   keepShown() {
-    const child = this.child;
+    const p = this.presenting;
     if (
-      !child ||
-      this.quietChild !== child ||
-      this.quietReady !== child ||
-      !this.state.active ||
+      !p ||
+      p.done ||
       !this.state.separate ||
-      !this.showWindow
+      !this.presentWindow ||
+      !this.presentationLive(p)
     )
       return null;
-    let result;
-    try {
-      result = this.showWindow(child.pid);
-    } catch {
-      return null;
-    }
-    if (result === "shown")
-      this.onWindow?.({ kind: "mpv-shown", result: "late", ms: 0 });
-    return result;
+    return this.presentStep(p);
   }
   attach(socket) {
     let buffer = "";
@@ -967,7 +1100,7 @@ export class Player {
     if (event.request_id && this.pending.has(event.request_id)) {
       const done = this.pending.get(event.request_id);
       this.pending.delete(event.request_id);
-      done(event.error === "success");
+      done(event);
       return;
     }
     if (event.event === "client-message" && typeof event.args?.[0] === "string")
@@ -1355,16 +1488,28 @@ export class Player {
   }
   /** Sends a command and resolves with whether MPV accepted it. */
   request(command, timeout = 3000) {
-    if (!this.socket?.writable) return Promise.resolve(false);
+    return this.query(command, timeout).then((reply) => reply.ok);
+  }
+  /**
+   * A command and MPV's answer: `{ ok, data }`. `ok` is true only for an
+   * answer with error "success"; a timeout, a closed pipe or an error
+   * answer is `{ ok: false }`.
+   */
+  query(command, timeout = 3000) {
+    if (!this.socket?.writable) return Promise.resolve({ ok: false });
     const id = ++this.requestId;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        resolve(false);
+        resolve({ ok: false });
       }, timeout);
-      this.pending.set(id, (ok) => {
+      this.pending.set(id, (reply) => {
         clearTimeout(timer);
-        resolve(ok);
+        resolve(
+          reply && reply.error === "success"
+            ? { ok: true, data: reply.data }
+            : { ok: false },
+        );
       });
       this.socket.write(JSON.stringify({ command, request_id: id }) + "\n");
     });
@@ -1750,6 +1895,8 @@ export class Player {
   async stop({ cancelStart = true } = {}) {
     if (cancelStart) this.startToken = (this.startToken || 0) + 1;
     const child = this.child;
+    // A window of an MPV that is stopping is never presented or activated.
+    this.presenting = null;
     this.clearSleep();
     this.stopWatchdog();
     clearTimeout(this.publishTimer);
