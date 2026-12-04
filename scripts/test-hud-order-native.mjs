@@ -35,9 +35,10 @@
 // program inside that interval, after the new MPV's window exists and
 // before Riwaq's presentation: the gap round 5 left to MPV. Run once
 // without and once with it. D5 (round 6) opens two of Riwaq's questions
-// in turn, sends the second to the program, and ends the viewing under a
-// third: each must read lowered (WS_EX_TOPMOST off) while still open. RIWAQ_PACKAGED_EXE runs a packaged Riwaq.exe
-// (an unpacked build, never an installed copy).
+// in turn, sends the second to the program, comes back to Riwaq by a real
+// click, and ends the viewing under a third: each must read lowered
+// (WS_EX_TOPMOST off) while still open. RIWAQ_PACKAGED_EXE runs a
+// packaged Riwaq.exe (an unpacked build, never an installed copy).
 //
 // Real Electron, the real HUD window, bundled MPV, a local synthetic source
 // and an independent WinForms program in its own process, overlapping the
@@ -1156,7 +1157,8 @@ async function mode(separate) {
     // tracked by its own handle (core/transition.mjs dialogPlan). A is
     // lifted; B opens with A still open: B is lifted and A goes back to the
     // normal band while it is still open. B then loses the front to the
-    // program: lowered. C is lifted and the viewing ends under it: lowered.
+    // program: lowered. The viewer comes back to Riwaq by a real click; C is
+    // lifted and the viewing ends under it: lowered.
     // Each lowering is read from WS_EX_TOPMOST here and from the transition
     // log's `dialog-lower` (requested, then lowered or gone).
     if (separate && (await controls()).separate) {
@@ -1232,6 +1234,11 @@ async function mode(separate) {
         await close("A");
         await close("B");
         await delay(600);
+        // Back in Riwaq by a real click (through MPV's picture, then the
+        // first HUD click), as scenario 12 comes back: a question opened
+        // while the program holds the front would not get the foreground
+        // (Windows' foreground lock), so it is never lifted, by design.
+        await returnAndClick("D5. back in Riwaq before C");
         // C lifted, then the viewing ends under it.
         const c = await open("C");
         await call("stop");
