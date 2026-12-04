@@ -1,5 +1,79 @@
 # Verification — Riwaq
 
+## 2026-12-04 — 0.58.0 Beta, Claude remediation round 6
+
+**NO-GO for release; ready for independent Windows verification (round 7).**
+No Windows machine was available and the owner's computer was not attached,
+so nothing below ran on Windows. Linux results are not Windows
+qualification.
+[Result in Arabic](docs/Riwaq-v0.58.0-Claude-Remediation-Round6-Result-AR.md) ·
+[Round 7 handoff in Arabic](docs/Riwaq-v0.58.0-Codex-Round7-Verification-Handoff-AR.md)
+
+- [PR #164](https://github.com/ABADIOSA/riwaq/pull/164), branch
+  `claude/inspiring-edison-cyfo7h`, started from `368cef6` (Codex's round 6
+  documents; `4c0a594` and `90f2d75` are ancestors and unchanged).
+  Implementation `4e7fbeb`, `42e7adc`, `1bf8de9`, `a2540b0` (last production
+  change, tree `8c477d897f332258c27b2e8bdc7eff9cd17b512e`); `d210d37`
+  (`CLAUDE.md`); verification candidate
+  `d85281f0a589418d3264950420f6d1ee2978d651`, tree
+  `2debf99173414353d0a75feb9e7767c7f43fce72` (the D5 fixture). The documents
+  commit above it changes only `CLAUDE.md`, `VERIFICATION.md` and `docs/`.
+- **P1, MPV's own window taking the foreground.** Cause, from MPV 0.41.0's
+  source: `update_window_state` (`video/out/w32_common.c`) shows a window
+  that is not visible with `SW_SHOW`, which activates, at every
+  configuration, so round 5's `windowsHide` start (a launcher's show command
+  applies only to a process's first `SW_SHOW`/`SW_SHOWNORMAL`) came back
+  activated, as Codex's probe recorded before the idle reply. Fix: every
+  separate start on Windows is `--window-minimized=yes` with `windowsHide`
+  (MPV's first show is `SW_SHOWMINNOACTIVE`), and Riwaq presents the window
+  before `loadfile` (`SW_SHOWNOACTIVATE`, or `SW_SHOWNA` for a hidden one
+  after a successful idle reply), throttled, for its own current MPV only.
+  It activates only when `mpvMayActivate` holds at presentation, read then
+  (`activateMpvWindow`, the only `SetForegroundWindow`, read back). A
+  retired, killed or superseded MPV is never presented. `--ontop` unchanged.
+  Not verified on Windows.
+- **P2, dialogs.** A dialog is identified by its own handle (`#32770`,
+  Riwaq's process, owned by the main window or none, never the HUD, not
+  natively topmost) and every lifted handle is asked to lower until Windows
+  reads it out of the topmost band or gone: A → B, dialog → another
+  program, end of viewing, quit. Not verified on Windows.
+- **P1, long-duration input and early exit.** Not reproducible here. Added
+  evidence only: opt-in exit-trace marks for what asked for a restore
+  (`sys-restore`, `second-instance`, `own-show`), the HUD report's own number
+  (`seq`) and age at main (`ageMs`), the harness's page `verdict` (seen,
+  missing, unreported) and `restorePaths`. The dedicated-session procedure
+  and six 60-minute runs are in the round 7 handoff.
+- **Native tooling (not run).** `scripts/test-mpv-activation-native.mjs`
+  (the pinned MPV alone, V0–V8, with Riwaq's own presentation code);
+  `scripts/test-hud-order-native.mjs` rows 12a–12g with and without
+  `HUD_ORDER_PRESENT_DELAY_MS` (Riwaq's `RIWAQ_PRESENT_DELAY_MS`, Windows,
+  native acceptance only) and the new D5; `RIWAQ_PACKAGED_EXE` for the
+  packaged runtime.
+- **Linux, Node 24.22.3.** `npm test` 1,580/1,581, 0 failures, 1
+  Windows-only skip (on `d210d37` and again on `d85281f`); `npm run check`,
+  `npm run build`, `npm run build:web` passed; round 6 model tests 155/155
+  (`quiet-start` 18/18). Chromium: smoke 8 stages, web smoke, HUD keys,
+  overhaul 17/17, browse 39/39, beta 20/20, review155 20/20 and 16/16,
+  durability 35/35, nav-top 54/54, brand-glass 28/28, chapters 23/23,
+  downloads 46/0. **`test-ui-feedback.mjs` 25/26:** "#130/#131 en" fails at
+  1024 px with the wheel folded, the search 13.265625 px off centre. The
+  identical failure reproduced three times on the starting commit's build
+  (`368cef6`) and three times on this one, so it predates round 6, which
+  changed no layout. The check likely depends on font metrics (this
+  container's sans-serif is Inter; not proven); it passed in round 5's
+  container and on Windows. Evidence in `docs/release-0.58/round6/`.
+- **Unchanged.** `package.json` and `package-lock.json` (`ws@8.23.0`,
+  `cross-spawn@7.1.2`, WebTorrent not downgraded), the pinned MPV,
+  `electron/page-recovery.mjs`, `core/window-life.mjs`, `electron/hud-order.mjs`,
+  `assets/`, `web/`, `server/`, encrypted storage, and the privacy policy
+  (1.5: the report number and age are counts and times, the restore marks
+  fixed codes, both classes already disclosed). `npm audit --omit=dev`: 4
+  high, all the inherited `ip` chain through WebTorrent, 0 critical;
+  `--force` not applied.
+- **Not verified:** everything on Windows: the activation fixture, rows
+  12a–12g, D2/D4/D5, R1/R2, F8, minimize/restore, page recovery, smoke, the
+  packaged build and the six 60-minute runs.
+
 ## 2026-12-04 — 0.58.0 Beta, independent Windows qualification round 6
 
 **NO-GO for release.** Native background starts still transferred

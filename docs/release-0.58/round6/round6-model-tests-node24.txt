@@ -1,0 +1,159 @@
+✔ ExitTrace: the next start reads which path ended the last run
+✔ ExitTrace: a run that never reached will-quit is reported as unseen, never given a cause
+✔ cleanExitRecord keeps fixed words and times only
+✔ main writes the exit trace only when RIWAQ_EXIT_TRACE=1, and every quit path names itself
+✔ ExitTrace (round 6): the paths that asked for a restore are marked, only inside the trace's own hook or at Riwaq's own show
+✔ frontRole names Riwaq's windows by handle, its dialogs by process, and nothing else as Riwaq
+✔ every event of a HUD window counts only while it is the current HUD
+✔ closeHud stops the old HUD's events first and hands the front back only from the HUD
+✔ placeHud has one withdrawal path; a loading HUD is withdrawn, not left on screen
+✔ quitting or closing the window withdraws the HUD for good
+✔ the separate HUD follows the front at a blur and every 400 ms, never through MPV's window
+✔ the Win32 foreground read is read-only and bounded to Riwaq's and its MPV's windows
+✔ the diagnostic reports who is in front and why the HUD stepped aside, in words only
+✔ the MPV hang probe only reads what Windows knows: no message is sent to MPV's thread
+✔ the model reproduces Codex's second-review finding with the reviewed placement
+✔ round 4, finding A: the round-3 rule raises the HUD over a topmost program when Electron's focus record lags; the policy withdraws it
+✔ round 4, finding B: after its page reloads the separate HUD comes back, focused, while Riwaq keeps the front
+✔ embedded: scenarios 1, 2, 4 and 5 — playing or paused, another program in front over the HUD, many placements
+✔ embedded: scenario 3 — restored while another program stays in front
+✔ embedded: scenarios 6 and 7 — hidden and shown again, reloaded, or recreated, while another program is in front
+✔ embedded: scenarios 8 and 9 — back to Riwaq, the HUD is on top, focused, and takes the first click
+✔ embedded: scenario 11 — rapid switching between Riwaq, another program and no foreground
+✔ embedded: recreated while the HUD held the front — the new one returns, focused
+✔ embedded: quitting withdraws the HUD and nothing brings it back or takes the front
+✔ separate: scenarios 1, 2, 4 and 5 — playing or paused, another program in front over the HUD, many placements
+✔ separate: scenario 3 — restored while another program stays in front
+✔ separate: scenarios 6 and 7 — hidden and shown again, reloaded, or recreated, while another program is in front
+✔ separate: scenarios 8 and 9 — back to Riwaq, the HUD is on top, focused, and takes the first click
+✔ separate: scenario 11 — rapid switching between Riwaq, another program and no foreground
+✔ separate: recreated while the HUD held the front — the new one returns, focused
+✔ separate: quitting withdraws the HUD and nothing brings it back or takes the front
+✔ embedded: scenario 10 — full screen, another program in front
+✔ scenario 12 — a separate viewing replaced by an embedded one while another program is in front
+✔ round 5, P1: a separate viewing started behind another program never takes its foreground, and the first HUD click after the viewer returns works
+✔ round 6, P1: MPV's own show can no longer take the foreground; only Riwaq's presentation decides, from the front it reads then
+✔ round 5, P2: a dialog of Riwaq's in front during a separate viewing is lifted above MPV's on-top window and the HUD, held there, and returned after
+✔ round 6, P2: A then B, a dialog leaving for another program, Riwaq quitting, and windows that are not verified dialogs
+✔ hudPolicy: one decision for every placement
+✔ mayAskNow: a question about the main page waits for Riwaq in front and for MPV's window to stop covering the screen
+✔ applyHudOrder: steps in order, MPV's window is never a target, and a missing window is no error
+✔ a loaded HUD must report this viewing and keep reporting before replacing fallback controls
+✔ a new viewing keeps the HUD layout while its first report is on the way
+✔ F8 inside Riwaq's window reloads the HUD and leaves MPV alone
+✔ Escape stops MPV's separate window even when Riwaq stayed full screen
+✔ F8 recovers controls inside Riwaq from the same position without saving HDR preferences
+✔ the HUD sits exactly over the video surface in screen DIPs
+✔ the HUD shows only for a visible, full-size viewing
+✔ the HUD page gets a narrower bridge than the main window
+✔ failover plays the next ranked playable source, and gives up
+✔ the overlay, failover and HUD settings default on and validate
+✔ with the HUD drawing controls, MPV's own controller stays hidden
+✔ main never sends to a page that is already gone (issue #82)
+✔ a built-in torrent's start reaches both pages only during its viewing
+✔ a crash reloads the page after its delay, and only once
+✔ a clean exit is left alone
+✔ a crash followed by quitting before the delay never reloads, however long quitting takes
+✔ closing the main window counts as quitting
+✔ a hang during shutdown starts no timer and asks nothing
+✔ a long hang asks once, and the answer ends the renderer, waits for its exit, then reloads
+✔ shutting down closes an open question, and its late answer does nothing
+✔ an older question answered late cannot clear or act for a newer hang
+✔ a reload chosen after the page came back is not done
+✔ a destroyed or replaced page is never reloaded by an older timer
+✔ crashes reload three times in five minutes, then one question offers a restart
+✔ the restart question closes on quit, and its late answer does not relaunch
+✔ recovery is available again once the crash window has passed
+✔ minimised behind another program, nothing is asked until Riwaq is in front
+✔ a question waits while MPV's own true-HDR window covers the screen, and is asked once that viewing ends (round 4)
+✔ main asks with Win32's foreground and MPV's covering window, and re-asks at the end of a viewing
+✔ recovery touches only the page: no focus, no raise, nothing of the viewing or the data
+✔ PageRecovery's generations: a page timer survives a responsive event, a hang does not survive a crash
+✔ explicit recovery 1: the expected exit is followed by exactly one reload, and the page counts as restored only once it loads
+✔ explicit recovery 2: an exit reported while the renderer is still being ended is the recovery's own
+✔ explicit recovery 3: a late exit report is waited for, up to its deadline
+✔ explicit recovery 4: a renderer that is already gone is not ended again, and its later report is not a crash
+✔ explicit recovery 5: no exit by the deadline fails without a reload, and a restart is offered; an unreported death still reloads
+✔ explicit recovery 6: a reload that fails or never finishes is tried once more, then a restart is offered; nothing loops
+✔ explicit recovery 7: a second request while one runs is refused; one ending, one reload
+✔ explicit recovery 8: repeated exit reports before the reload are one exit; none is a crash
+✔ explicit recovery 9: quitting while the exit is awaited reloads nothing, ever
+✔ explicit recovery 10: quitting between the exit and its reload reloads nothing
+✔ explicit recovery 11: a destroyed window is never reloaded, at any step
+✔ explicit recovery 12: replaced contents are never reloaded by the old operation
+✔ explicit recovery 13: an old exit after a newer operation began is not the newer one's
+✔ explicit recovery 14: the crash budget is untouched by recoveries and still guards real crashes
+✔ explicit recovery 15: after a recovery, an ordinary crash reloads as before; a crash of the reloading page is a crash
+✔ a renderer crash while an explicit reload is waiting to retry consumes crash budget
+✔ a synchronous main-frame reload failure preserves the scheduled retry
+✔ explicit recovery 16: an open question is closed by a crash, a quit and the page answering; none of them reloads
+✔ explicit recovery 17: an old question's late 'reload' never starts a recovery for a newer hang or a recovered page
+✔ explicit recovery 18: the page answering before the viewer confirms means no recovery; a hang during one asks nothing
+✔ explicit recovery: the effects on a live page, in order, never touching the window
+✔ the life log keeps the recovery's own entries
+✔ main shuts the recovery down before quitting settles anything
+✔ every sound profile has one gain per band, and the filter is built from them
+✔ audio filters are labelled, so a change replaces rather than stacks
+✔ the sound's start-up options: ceiling, filters, downmix and output
+✔ an audio device name is printable and carries no quotes
+✔ MPV's device listing is read as ids and names
+✔ the picture's start-up options follow each choice
+✔ decoding: off wins, RTX and 'force' use D3D11, auto uses MPV's safe list
+✔ playerArgs carries the tuning once, before the picture profile
+✔ a settings change reaches a running viewing
+✔ the volume command respects the viewer's ceiling
+✔ RTX Video: only on D3D11 frames, upscale by the display factor, HDR for SDR only
+✔ the player tries RTX filters in order and reports what took
+✔ quality chips read what MPV reports, a wide film counts as 4K
+✔ settings keep the new choices and refuse the rest
+✔ a backup never carries this PC's audio output
+✔ sound without a picture is reported once, from loading and throughout
+✔ the compatibility restart keeps the viewing and its position
+✔ only MPV's problem lines reach the diagnostic, sanitized
+✔ HDR modes: SDR conversion by default, true HDR in its own window for HDR sources
+✔ in MPV's own window the HUD lies over it and keys act on that window
+✔ MPV's own controller stands in only until the HUD covers its window
+✔ the HUD's rectangle over MPV's window comes from its client area
+✔ main lays the HUD over MPV's own window, on top, and follows it
+✔ the compatibility restart leaves MPV's own window and true HDR
+✔ network sources keep a large buffer and reconnect; local files and live do not
+✔ Dolby and DTS can pass through to a receiver
+✔ the source's label adds Dolby Vision, REMUX, IMAX and Atmos to the chips
+✔ the watchdog reports a stuck viewing once, later while it waits on the network
+✔ the compatibility mode goes in two steps and keeps gpu-next for Dolby Vision
+✔ a viewing without RTX never touches MPV's video filters
+✔ frames that stop reaching the output count as a lost picture
+✔ the volume slider reads full at 100%, with any boost after it (issue #82)
+✔ presentAction: wait, restore a minimised window, show a hidden one only after the idle answer
+✔ mpvMayActivate: Riwaq at the request and at presentation, nothing else
+✔ playerArgs: only a minimised separate start asks MPV for a minimised window
+✔ behind another program: minimised start, restored without activation before the load
+✔ asked from Riwaq and Riwaq still in front at presentation: MPV is brought forward
+✔ 12f: the viewer leaves after the request: the front read at presentation keeps MPV back
+✔ a front that cannot be read never activates MPV
+✔ Windows refusing the activation is recorded as refused
+✔ a failed or untrue idle answer is never taken for MPV's first show
+✔ a hidden window after a successful idle answer is shown without activation (SW_SHOWNA)
+✔ a window MPV makes late is presented by the follow, for this start only, and once
+✔ presentation requests are throttled and keep going at a slower pace
+✔ a newer start while MPV's idle answer is awaited: the old window is never presented and its file never loads
+✔ a stop while the start is under way: nothing is presented, activated or loaded after it
+✔ an MPV that exited is never presented again
+✔ an internal restart decides at its own presentation
+✔ embedded starts and starts without a presenter are unchanged
+✔ source: the idle answer's data is read, and no front is read between request and presentation
+✔ focusFrom: the HUD takes the focus only from Riwaq's main window, or over MPV's own window from that window too
+✔ runPlacement: a placement made inside setOverlay acts, and the outer one stops with its older plan
+✔ runPlacement: the focus moves only if the foreground read right before still allows it, and Windows' answer is recorded
+✔ runPlacement: a withdrawal hands the foreground back only if the HUD still holds it
+✔ runPlacement: a refused order neither moves the focus nor covers MPV's controller
+✔ mpvMayActivate: MPV's window may take the foreground only from Riwaq's own windows
+✔ dialogPlan: a verified dialog of Riwaq's is above MPV's on-top window exactly while it holds the foreground and that window covers the screen
+✔ dialogPlan: each lifted dialog is kept until Windows shows it lowered or gone, and A then B never forgets A
+✔ TransitionLog: bounded, words and numbers only, placements counted rather than repeated
+✔ cleanInputReport and NativeInputCounts keep counts and flags only
+✔ the HUD page's input probe counts presses, clicks and keys, and asks for one frame per report
+ℹ tests 155
+ℹ pass 155
+ℹ fail 0
+ℹ skipped 0
