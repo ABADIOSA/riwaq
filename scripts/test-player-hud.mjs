@@ -88,9 +88,12 @@ execFileSync(
 const chapterFixture = process.env.RIWAQ_TEST_CHAPTER_MEDIA;
 const video = readFileSync(chapterFixture || join(output, "fixture.mkv"));
 const subtitle = "1\n00:00:00,000 --> 00:01:00,000\nHUD subtitle fixture\n";
+const recoveryPaused = process.env.RIWAQ_RECOVERY_PAUSED === "1";
+let hdrMediaRequests = 0;
 let base;
 const server = createServer((req, res) => {
   if (req.url.endsWith(".mkv")) {
+    if (req.url === "/hdr.mkv") hdrMediaRequests++;
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
     const start = range ? Number(range[1]) : 0;
     const end =
@@ -627,12 +630,67 @@ try {
         async () => (await snapshot()).player.duration > 0,
         "the recovery viewing starts",
       );
+      const selectedTracks = (state) =>
+        state.tracks
+          .filter((t) => t.selected && ["audio", "sub"].includes(t.type))
+          .map(({ type, id, lang, codec, external, addonKey, title }) => ({
+            type,
+            id,
+            lang,
+            codec,
+            external,
+            addonKey,
+            title,
+          }));
+      const readPlayback = async () => {
+        const state = (await call("hudSnapshot")).player;
+        const { videoId, position, pause, speed, volume, muted } = state;
+        return {
+          videoId,
+          position,
+          pause,
+          speed,
+          volume,
+          muted,
+          tracks: selectedTracks(state),
+        };
+      };
+      const [subtitleSource] = await call("subtitles");
+      assert.ok(subtitleSource, "the recovery viewing has a local subtitle");
+      await call("subtitle", { key: subtitleSource.key });
+      await call("playerCommand", { action: "speed", value: 1.5 });
+      await call("playerCommand", { action: "volume", value: 73 });
+      if (!(await readPlayback()).muted)
+        await call("playerCommand", { action: "mute" });
+      if ((await readPlayback()).pause !== recoveryPaused)
+        await call("playerCommand", { action: "pause" });
+      await waitFor(async () => {
+        const p = await readPlayback();
+        return (
+          p.pause === recoveryPaused &&
+          p.muted === true &&
+          p.speed === 1.5 &&
+          p.volume === 73 &&
+          p.tracks.some((t) => t.type === "audio") &&
+          p.tracks.some((t) => t.type === "sub")
+        );
+      }, "MPV acknowledges the non-default state and tracks before recovery");
       await call("playerCommand", { action: "seek", value: 12 });
       await waitFor(
         async () => (await snapshot()).player.position >= 10,
         "the recovery position is saved",
       );
-      await nativeHudClick(app, hud, hud.locator(".hud-title"));
+      await nativeHudClick(app, hud, hud.locator(".hud-title"), 0.5, {
+        arrange: false,
+      });
+      const playbackBeforeRecovery = await readPlayback();
+      const sourceRequestsBeforeRecovery = hdrMediaRequests;
+      console.log(
+        JSON.stringify({
+          playbackBeforeRecovery,
+          sourceRequestsBeforeRecovery,
+        }),
+      );
       const recoveryDebug = await hud.context().newCDPSession(hud);
       await recoveryDebug.send("Debugger.enable");
       await recoveryDebug.send("Debugger.pause");
@@ -684,6 +742,37 @@ try {
         return controls.ready && controls.visible && !controls.covered;
       }, "the resumed renderer and embedded HUD finish the recovery transition");
       await hud.getByTitle("تصغير ومتابعة التصفح").waitFor();
+      const playbackAtHydration = await readPlayback();
+      const stateRestored = await waitFor(async () => {
+        const after = await readPlayback();
+        const before = playbackBeforeRecovery;
+        return (
+          hdrMediaRequests > sourceRequestsBeforeRecovery &&
+          after.videoId === before.videoId &&
+          after.pause === before.pause &&
+          after.muted === before.muted &&
+          after.speed === before.speed &&
+          after.volume === before.volume &&
+          JSON.stringify(after.tracks) === JSON.stringify(before.tracks)
+        );
+      }, "the recovered MPV opens the same source with the same non-default state and tracks").then(
+        () => true,
+        () => false,
+      );
+      const playbackAfterRecovery = await readPlayback();
+      console.log(
+        JSON.stringify({
+          playbackBeforeRecovery,
+          playbackAfterRecovery,
+          positionAtHydration: playbackAtHydration.position,
+          sameHdrFixture: hdrMediaRequests > sourceRequestsBeforeRecovery,
+        }),
+      );
+      const drift =
+        playbackAtHydration.position - playbackBeforeRecovery.position;
+      const positionRestored = recoveryPaused
+        ? Math.abs(drift) < 0.5
+        : drift >= -0.5 && drift < 8;
       const stop = hud.getByTitle("إيقاف المشاهدة");
       await hud.evaluate(() => {
         window.recoveryClicks = [];
@@ -734,6 +823,14 @@ try {
       await waitFor(
         async () => !(await call("hudSnapshot")).player.active,
         "recovered playback stops",
+      );
+      assert.ok(
+        stateRestored,
+        "the recovered MPV opens the same source with the same non-default state and tracks",
+      );
+      assert.ok(
+        positionRestored,
+        "the recovered position matches the saved playing or paused position",
       );
       checks.push(
         "native Windows F8 with the HUD renderer frozen resumes inside Riwaq and preserves the saved HDR preference",

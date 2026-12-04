@@ -42,6 +42,8 @@ const NAMES = {
   0x8002: "show",
   0x8003: "hide",
 };
+/** Timestamp in the same clock as WinEvent's windowsTick. */
+export const windowTick = () => ticks();
 /** Milliseconds since the last input Windows saw from anyone, or null. */
 export function idleMs() {
   const info = Buffer.alloc(8);
@@ -56,6 +58,19 @@ export function idleMs() {
  * the hook, so the caller can record that events were not available.
  */
 export function watchWindowEvents(pid, onEvent) {
+  return watchEvents(pid, onEvent, [
+    [0x0003, 0x0003],
+    [0x0016, 0x0017],
+    [0x8001, 0x8003],
+  ]);
+}
+
+/** All foreground changes during a bounded native test, with no input hook. */
+export function watchForegroundEvents(onEvent) {
+  return watchEvents(0, onEvent, [[0x0003, 0x0003]]);
+}
+
+function watchEvents(pid, onEvent, ranges) {
   const knownTopLevel = new Set();
   const proc = koffi.register(
     (hook, event, hwnd, object, child, thread, time) => {
@@ -65,7 +80,9 @@ export function watchWindowEvents(pid, onEvent) {
         // Out-of-context delivery can follow destruction, when GetAncestor
         // can no longer resolve a previously observed top-level window.
         if (!knownTopLevel.delete(hwnd) && ancestor(hwnd, 2) !== hwnd) return;
-      } else {
+      } else if (pid || event !== 0x0003) {
+        // Global foreground events also count when out-of-context delivery
+        // follows the foreground window's destruction.
         if (ancestor(hwnd, 2) !== hwnd) return;
         knownTopLevel.add(hwnd);
       }
@@ -80,11 +97,9 @@ export function watchWindowEvents(pid, onEvent) {
     },
     koffi.pointer(WinEventProc),
   );
-  const hooks = [
-    setHook(0x0003, 0x0003, null, proc, pid, 0, 0),
-    setHook(0x0016, 0x0017, null, proc, pid, 0, 0),
-    setHook(0x8001, 0x8003, null, proc, pid, 0, 0),
-  ];
+  const hooks = ranges.map(([min, max]) =>
+    setHook(min, max, null, proc, pid, 0, 0),
+  );
   if (hooks.some((h) => !h)) {
     for (const h of hooks) if (h) unhook(h);
     koffi.unregister(proc);

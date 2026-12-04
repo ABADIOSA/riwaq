@@ -48,8 +48,9 @@
 // observation, so an interrupted run keeps what it saw.
 import { spawn } from "node:child_process";
 import { createServer as netServer } from "node:net";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { cleanExitRecord } from "../core/exit-trace.mjs";
 import {
   addonServer,
   clickAt,
@@ -118,9 +119,13 @@ const port = await new Promise((done) => {
 const trace = !process.argv.includes("--no-trace");
 const env = {
   ...process.env,
-  RIWAQ_DATA_DIR: join(output, `profile-${mode}-${Date.now()}`),
-  ...(trace ? { RIWAQ_INPUT_TRACE: "1", RIWAQ_EXIT_TRACE: "1" } : {}),
+  RIWAQ_DATA_DIR: mkdtempSync(join(output, `profile-${mode}-`)),
 };
+// Windows treats environment keys as case-insensitive.
+const traceKeys = ["RIWAQ_INPUT_TRACE", "RIWAQ_EXIT_TRACE"];
+for (const key of Object.keys(env))
+  if (traceKeys.includes(key.toUpperCase())) delete env[key];
+if (trace) for (const key of traceKeys) env[key] = "1";
 delete env.RIWAQ_SMOKE;
 delete env.ELECTRON_RUN_AS_NODE;
 const child = spawn(
@@ -286,49 +291,85 @@ async function firstInput(windows) {
   // The HUD's own layers before the click (main's diagnostics).
   const inputNow = () =>
     call("diagnostics")
-      .then((d) => d.controls?.input || null)
+      .then((d) => d.controls ?? null)
       .catch(() => null);
-  const inputBefore = paused ? await inputNow() : null;
   const began = performance.now();
-  const foregroundBefore = foreground();
-  const click = await clickAt(point, hwnd);
+  let inputBefore = null;
+  let foregroundBefore;
+  const click = await clickAt(point, hwnd, {
+    beforeHit: async () => {
+      if (paused) inputBefore = await inputNow();
+      foregroundBefore = foreground();
+    },
+  });
   const acted =
     click.sent &&
     (await until(actionObserved, "the first click acted", 10000).catch(
       () => false,
     ));
-  // The page reports with its heartbeat (about once a second).
-  if (paused) await delay(1500);
-  const inputAfter = paused ? await inputNow() : null;
+  // The page reports with its heartbeat (about once a second). A report
+  // with no increase has no sequence or timestamp that proves freshness.
+  let inputAfter = null;
+  const sameHud = () =>
+    inputBefore &&
+    inputAfter &&
+    inputBefore.generation === inputAfter.generation &&
+    inputBefore.viewing === inputAfter.viewing;
   const delta = (key, layer) => {
-    const a = inputAfter?.[layer] || null;
-    const b = inputBefore?.[layer] || null;
-    if (!a || !b) return null;
+    const a = inputAfter?.input?.[layer];
+    const b = inputBefore?.input?.[layer];
+    if (!sameHud() || !a || !b) return null;
     const pick = (o) => (layer === "native" ? o.counts?.[key] : o[key]) || 0;
-    return pick(a) - pick(b);
+    const change = pick(a) - pick(b);
+    return change >= 0 ? change : null;
   };
+  if (paused) {
+    inputAfter = await inputNow();
+    if (click.sent && inputBefore?.input?.dom)
+      await until(
+        async () => {
+          const next = await inputNow();
+          if (!next) return false;
+          inputAfter = next;
+          return (
+            !sameHud() ||
+            ["down", "up", "click"].every((key) => delta(key, "dom") > 0)
+          );
+        },
+        "the HUD reported the click in its heartbeat",
+        3500,
+      ).catch(() => false);
+  }
+  const input = inputAfter?.input;
   const layers = paused
     ? {
         attempted: click.sent,
         nativeHit: click.hit === hwnd ? "hud" : click.hit,
-        traced: !!inputAfter?.trace,
-        hudWindow: inputAfter?.native
+        traced: !!input?.trace,
+        sameHud: !!sameHud(),
+        hudWindow: input?.native
           ? {
               pointerDown: delta("pointerDown", "native"),
+              pointerUp: delta("pointerUp", "native"),
               buttonDown: delta("buttonDown", "native"),
+              buttonUp: delta("buttonUp", "native"),
+              parentNotify: delta("parentNotify", "native"),
               mouseActivate: delta("mouseActivate", "native"),
               activate: delta("activate", "native"),
-              lastActivate: inputAfter.native.lastActivate,
+              lastActivate: input.native.lastActivate,
             }
           : null,
-        page: inputAfter?.dom
+        page: input?.dom
           ? {
               down: delta("down", "dom"),
               up: delta("up", "dom"),
               click: delta("click", "dom"),
-              visible: inputAfter.dom.visible,
-              focused: inputAfter.dom.focused,
-              frame: inputAfter.dom.frame,
+              heartbeatSawInput:
+                ["down", "up", "click"].some((key) => delta(key, "dom") > 0) ||
+                null,
+              visible: input.dom.visible,
+              focused: input.dom.focused,
+              frame: input.dom.frame,
             }
           : null,
         action: !!acted,
@@ -579,18 +620,33 @@ try {
     event("harness terminated its process");
   }
   stopEvents();
-  // Which quit path Riwaq itself saw (RIWAQ_EXIT_TRACE=1), from its data
-  // folder: fixed words and times only.
+  // This directory was created exclusively for this invocation. A trace
+  // there can only describe this run; incomplete and missing are distinct.
   if (trace)
     try {
-      result.exitTrace = JSON.parse(
+      const raw = JSON.parse(
         readFileSync(
           join(env.RIWAQ_DATA_DIR, "logs", "exit-trace.json"),
           "utf8",
         ),
       );
+      const clean = cleanExitRecord(raw);
+      if (
+        !clean ||
+        !Array.isArray(raw.reasons) ||
+        raw.reasons.length !== clean.reasons.length ||
+        !raw.marks ||
+        typeof raw.marks !== "object" ||
+        Array.isArray(raw.marks) ||
+        Object.keys(raw.marks).length !== Object.keys(clean.marks).length ||
+        raw.ended !== clean.ended
+      ) {
+        result.exitTrace = { error: "invalid trace" };
+      } else {
+        result.exitTrace = clean;
+      }
     } catch (error) {
-      result.exitTrace = { error: error.message };
+      result.exitTrace = { error: error.code || error.name };
     }
   result.classification = classify();
   if (result.classification.unexpectedRestore) result.pass = false;
@@ -640,11 +696,17 @@ function classify() {
       (c) => !c.ok && c.processAlive,
     ).length,
     riwaqLifeLogRead: !!result.lifeLog && !result.lifeLog.error,
-    // Round 5: the quit paths Riwaq itself recorded, in order, and whether
-    // it reached will-quit. An exit without them was one Riwaq never saw.
-    quitPaths: Array.isArray(result.exitTrace?.reasons)
+    // Message categories report observations, without identifying senders.
+    quitTrace: !trace
+      ? "disabled"
+      : !result.exitTrace?.started
+        ? "unavailable"
+        : result.exitTrace.ended
+          ? "complete"
+          : "incomplete",
+    quitPaths: result.exitTrace?.started
       ? result.exitTrace.reasons.map((r) => r.reason)
       : null,
-    quitSeen: result.exitTrace ? !!result.exitTrace.ended : null,
+    quitSeen: result.exitTrace?.started ? !!result.exitTrace.ended : null,
   };
 }

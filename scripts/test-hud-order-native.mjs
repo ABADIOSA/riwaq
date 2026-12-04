@@ -44,6 +44,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+  watchForegroundEvents,
+  windowTick,
+} from "./fixtures/window-events.mjs";
+import {
   addonServer,
   clickAt,
   delay,
@@ -159,6 +163,7 @@ async function mode(separate) {
         front: c.front ?? null,
         reason: c.decision?.reason ?? null,
         generation: c.generation ?? null,
+        viewing: c.viewing ?? null,
         recoveryMayAsk: c.recoveryMayAsk ?? null,
       };
     };
@@ -633,11 +638,10 @@ async function mode(separate) {
     // matrix: each layout change (embedded and separate, both ways and to
     // the same layout), a paused viewing, two quick replacements, the
     // viewer leaving for the program while a start is under way, and a
-    // start asked from Riwaq's own window. The foreground is sampled every
-    // 20 ms from the request until 2.5 s after the new viewing runs: one
-    // sample of anything but the program is a theft, however short. MPV's
-    // new on-top window may still cover the program (its --ontop, the
-    // owner's choice): recorded, not failed. After each row the viewer comes
+    // start asked from Riwaq's own window. Collect foreground changes with
+    // WinEvent and 20 ms polling through startup and subsequent playback.
+    // Record whether MPV's on-top window covers the independent window.
+    // After each row the viewer comes
     // back (through MPV's picture when the HUD stepped aside) and the first
     // real click on the HUD's play button must toggle pause.
     const electronMpv = () => new Set(mpvPids(electronPid).map(String));
@@ -650,40 +654,125 @@ async function mode(separate) {
     };
     const sampleFront = () => {
       const samples = [];
+      const events = [];
+      let dropped = 0;
+      let hookError = null;
+      let stopEvents;
       let running = true;
       const began = Date.now();
+      try {
+        stopEvents = watchForegroundEvents(({ hwnd, windowsTick }) => {
+          if (events.length < 200)
+            events.push({ hwnd, windowsTick, who: who(hwnd) });
+          else dropped++;
+        });
+      } catch (error) {
+        hookError = error.message;
+      }
       const done = (async () => {
         while (running) {
           const hwnd = foreground();
           if (!samples.length || samples.at(-1).hwnd !== hwnd)
-            samples.push({ ms: Date.now() - began, hwnd, who: who(hwnd) });
+            samples.push({
+              ms: Date.now() - began,
+              windowsTick: windowTick(),
+              hwnd,
+              who: who(hwnd),
+            });
           await delay(20);
         }
       })();
       return async () => {
+        // Let the out-of-context WinEvent hook drain its native message queue.
+        await delay(100);
         running = false;
-        await done;
-        return samples;
+        try {
+          await done;
+        } finally {
+          stopEvents?.();
+        }
+        return { samples, events, dropped, hookError };
       };
     };
-    const playOnly = async (to) => {
+    // Both values use GetTickCount. Compare across its 32-bit rollover.
+    const atOrAfter = (tick, since) => (tick - since) >>> 0 < 0x80000000;
+    const traceComplete = ({ dropped, hookError }) => !dropped && !hookError;
+    const notIndependent = (samples) =>
+      samples.filter((sample) => sample.who !== "independent");
+    const preparePlay = async (separate, id = "r3fix:a") => {
       const { streams } = await call("streams", {
         type: "movie",
-        id: "r3fix:a",
+        id,
       });
       const source = streams.find((s) =>
-        s.name.includes(to ? "HDR10" : "1080p"),
+        s.name.includes(separate ? "HDR10" : "1080p"),
       );
-      return call("play", {
+      assert.ok(source, `the fixture returned the requested stream for ${id}`);
+      return {
         key: source.key,
-        meta: { id: "r3fix:a", type: "movie", name: "Round 3 fixture" },
-        videoId: "r3fix:a",
-      });
+        meta: { id, type: "movie", name: "Round 3 fixture" },
+        videoId: id,
+      };
     };
-    const startSteps = async () =>
+    const playOnly = async (separate) =>
+      call("play", await preparePlay(separate));
+    const startSteps = async (previousView = null) =>
       ((await call("diagnostics")).controls.transitions?.recent || []).filter(
-        (t) => t.kind === "start" || t.kind === "mpv-shown",
+        (t) =>
+          (t.kind === "start" || t.kind === "mpv-shown") &&
+          (previousView === null || t.view > previousView),
       );
+    const waitForViewing = async (request, separate, previous, reply) => {
+      if (!reply || reply.cancelled || reply.error) return null;
+      return until(
+        async () => {
+          const state = await controls();
+          const p = (await call("hudSnapshot")).player;
+          return (
+            state.active &&
+            state.separate === separate &&
+            (baseline || state.viewing > previous.viewing) &&
+            p.active &&
+            p.separate === separate &&
+            p.videoId === request.videoId &&
+            p.duration > 0 &&
+            !p.loading && { controls: state, videoId: p.videoId }
+          );
+        },
+        "",
+        30000,
+      ).catch(() => null);
+    };
+    // Leave the product's ordinary-vs-topmost result in the row. If MPV
+    // covers the fixture, raise only the independent window for its click.
+    const clickIndependent = async (startup) => {
+      const expose =
+        startup.foreground === "independent" &&
+        startup.hit === "mpv" &&
+        !startup.topmost.independent;
+      if (expose) await setOtherTopmost(true);
+      try {
+        const before = other.clicks;
+        const seen = observe(w, other, other.press);
+        const click = await clickAt(other.press, other.hwnd);
+        await until(() => other.clicks > before, "", 2000).catch(() => {});
+        const delivered = other.clicks - before;
+        return {
+          pass:
+            seen.foreground === "independent" &&
+            seen.hit === "independent" &&
+            click.sent &&
+            delivered === 1 &&
+            foreground() === other.hwnd,
+          exposedForClick: expose,
+          sent: click.sent,
+          delivered,
+          ...seen,
+        };
+      } finally {
+        if (expose) await setOtherTopmost(false);
+      }
+    };
     const returnAndClick = async (name) => {
       w = await handles();
       hud = await hudPage(app, main);
@@ -730,8 +819,13 @@ async function mode(separate) {
     };
     const replaceBehind = async (
       name,
-      { to, paused = false, rapid = false },
+      { to, paused = false, rapid = false, id },
     ) => {
+      const request = await preparePlay(to, id);
+      // Distinct synthetic sources and layouts make a stale load observable.
+      const firstRequest = rapid
+        ? await preparePlay(true, "r3fix:rapid-quiet")
+        : null;
       await toOther();
       if (paused && !(await snapshot()).pause) {
         await call("playerCommand", { action: "pause" });
@@ -740,107 +834,213 @@ async function mode(separate) {
         // still in front.
         await toOther();
       }
-      const from = (await controls()).separate ? "separate" : "embedded";
+      const previous = await controls();
+      const from = previous.separate ? "separate" : "embedded";
       const stop = sampleFront();
-      let samples;
+      let trace;
+      let viewing;
+      let cancelled = null;
+      let firstPid = null;
       try {
+        let first;
         if (rapid) {
-          const first = playOnly(!to).catch(() => null);
-          await delay(150);
-          await startViewing(call, { separate: to, hud: false });
-          await first;
-        } else await startViewing(call, { separate: to, hud: false });
+          const previousPids = new Set(mpvPids(electronPid));
+          let pending = true;
+          first = call("play", firstRequest)
+            .catch((error) => ({ error: error.message }))
+            .finally(() => {
+              pending = false;
+            });
+          // Replace as soon as that separate process exists, while the first
+          // Play is still pending. A race we missed is visible in the result.
+          const deadline = Date.now() + 2000;
+          while (pending && Date.now() < deadline) {
+            firstPid = mpvPids(electronPid).find(
+              (pid) => !previousPids.has(pid),
+            );
+            if (firstPid) break;
+            await delay(10);
+          }
+        }
+        const reply = await call("play", request).catch((error) => ({
+          error: error.message,
+        }));
+        if (first) cancelled = (await first).cancelled === true;
+        viewing = await waitForViewing(request, to, previous, reply);
         await delay(2500);
       } finally {
-        samples = await stop();
+        trace = await stop();
       }
       w = await handles();
       const seen = observe(w, other, other.press);
-      const stolen = samples.filter((s) => s.who !== "independent");
+      const stolen = notIndependent([...trace.samples, ...trace.events]);
+      const foreignClick = await clickIndependent(seen);
+      const state = await controls();
+      const starts = await startSteps(previous.viewing);
+      const rapidReplaced = {
+        firstPid,
+        cancelled,
+        quietStart: starts.some(
+          (s) => s.kind === "start" && s.activate === false,
+        ),
+        quietShowAbandoned: starts.some((s) => s.result === "gone"),
+        firstPidRetired: !!firstPid && !mpvPids(electronPid).includes(firstPid),
+      };
       step(name, {
         pass:
+          traceComplete(trace) &&
           stolen.length === 0 &&
           seen.hit !== "riwaq-hud" &&
-          seen.foreground === "independent",
+          seen.foreground === "independent" &&
+          !!viewing &&
+          (!to || (!state.visible && !state.covered)) &&
+          foreignClick.pass &&
+          (!rapid ||
+            (rapidReplaced.cancelled &&
+              rapidReplaced.firstPidRetired &&
+              (baseline || rapidReplaced.quietStart))),
         from,
         to: to ? "separate" : "embedded",
         paused,
         rapid,
-        samples,
+        ...trace,
         stolen,
+        viewing,
+        ...(rapid && { rapidReplaced }),
+        foreignClick,
         mpvOntopCovers: seen.hit === "mpv",
         ...seen,
-        starts: await startSteps(),
-        controls: await controls().catch(() => null),
+        starts,
+        controls: state,
       });
-      await returnAndClick(`${name}: the first HUD click after return`);
+      if (viewing)
+        await returnAndClick(`${name}: the first HUD click after return`);
     };
     const rows = [
       ["12a. replaced by the other layout", { to: !separate }],
       ["12b. replaced by the same layout", { to: !separate }],
       ["12c. a paused viewing replaced", { to: separate, paused: true }],
       ["12d. replaced by the same layout", { to: separate }],
-      ["12e. two quick replacements", { to: true, rapid: true }],
+      ["12e. two quick replacements", { to: false, rapid: true }],
     ];
-    for (const [name, row] of rows) await replaceBehind(name, row);
+    for (const [name, row] of rows)
+      await replaceBehind(name, { ...row, id: `r3fix:${name.slice(0, 3)}` });
     // 12f: the viewer leaves for the program while a start asked from
     // Riwaq is under way. From the switch on, nothing may take the front.
     {
+      const request = await preparePlay(true, "r3fix:leave-during-start");
+      await setOtherTopmost(true);
       await returnAndClick("12f. back in Riwaq before the start");
-      const asked = playOnly(true);
-      await delay(60);
-      await toOther();
+      const previous = await controls();
       const stop = sampleFront();
-      let samples;
+      let trace;
+      let asked;
+      let askedAt;
+      let askedFront;
+      let settledAt;
+      let viewing;
+      let activation;
       try {
-        await asked;
-        await until(
-          async () => {
-            const c = await controls();
-            return c.active && c.separate;
+        // Start just before the actual native click. Cursor travel and the
+        // click helper's pre-hit delay would otherwise consume the race.
+        activation = await clickAt(other.strip, other.hwnd, {
+          beforeHit: async () => {
+            askedAt = windowTick();
+            askedFront = who(foreground());
+            asked = call("play", request)
+              .catch((error) => ({ error: error.message }))
+              .finally(() => {
+                settledAt = windowTick();
+              });
+            await delay(20);
           },
-          "the separate viewing runs",
-          30000,
-        );
+        });
+        viewing = await waitForViewing(request, true, previous, await asked);
         await delay(2500);
       } finally {
-        samples = await stop();
+        trace = await stop();
       }
       w = await handles();
-      const stolen = samples.filter((s) => s.who !== "independent");
+      const switchIndex = trace.events.findIndex(
+        (event) =>
+          event.who === "independent" && atOrAfter(event.windowsTick, askedAt),
+      );
+      const switchEvent = trace.events[switchIndex];
+      const stolen = switchEvent
+        ? notIndependent([
+            ...trace.samples.filter(
+              (sample) =>
+                sample.windowsTick !== switchEvent.windowsTick &&
+                atOrAfter(sample.windowsTick, switchEvent.windowsTick),
+            ),
+            ...trace.events.slice(switchIndex),
+          ])
+        : [];
+      const seen = observe(w, other, other.press);
+      const foreignClick = await clickIndependent(seen);
+      const state = await controls();
       step("12f. leaving for another program while a start is under way", {
-        pass: stolen.length === 0,
-        samples,
+        pass:
+          traceComplete(trace) &&
+          activation.sent &&
+          (askedFront === "riwaq" || askedFront === "mpv") &&
+          !!switchEvent &&
+          atOrAfter(settledAt, switchEvent.windowsTick) &&
+          stolen.length === 0 &&
+          seen.hit !== "riwaq-hud" &&
+          seen.foreground === "independent" &&
+          !!viewing &&
+          !state.visible &&
+          !state.covered &&
+          foreignClick.pass,
+        ...trace,
         stolen,
-        starts: await startSteps(),
-        controls: await controls().catch(() => null),
+        askedAt,
+        askedFront,
+        settledAt,
+        switchEvent,
+        activation,
+        viewing,
+        foreignClick,
+        starts: await startSteps(previous.viewing),
+        controls: state,
       });
-      await returnAndClick("12f: the first HUD click after return");
+      if (viewing)
+        await returnAndClick("12f: the first HUD click after return");
     }
     // 12g: a start asked from Riwaq's own window: MPV's window may take the
     // front from Riwaq (core/transition.mjs mpvMayActivate), and the HUD
     // comes over it and takes the first click.
     {
+      const request = await preparePlay(true, "r3fix:explicit-start");
       await returnAndClick("12g. in Riwaq before the start");
+      const previous = await controls();
       const stop = sampleFront();
-      let samples;
+      let trace;
+      let viewing;
       try {
-        await startViewing(call, { separate: true });
+        const reply = await call("play", request);
+        viewing = await waitForViewing(request, true, previous, reply);
         await delay(1500);
       } finally {
-        samples = await stop();
+        trace = await stop();
       }
       w = await handles();
       const state = await controls();
       step("12g. a start asked from Riwaq's own window", {
         pass:
-          samples.every((s) => s.who === "riwaq" || s.who === "mpv") &&
+          traceComplete(trace) &&
+          !!viewing &&
+          [...trace.samples, ...trace.events].every(
+            (s) => s.who === "riwaq" || s.who === "mpv",
+          ) &&
           (state.front === "hud" || state.front === "mpv"),
-        samples,
-        starts: await startSteps(),
+        ...trace,
+        viewing,
+        starts: await startSteps(previous.viewing),
         controls: state,
       });
-      await returnAndClick("12g: the first HUD click");
+      if (viewing) await returnAndClick("12g: the first HUD click");
     }
     // D4 (round 5): a question already open when a separate viewing
     // starts. The start is quiet (a dialog of Riwaq's is in front): MPV's
@@ -852,7 +1052,7 @@ async function mode(separate) {
         lift: true,
         during: async (found) => {
           const stop = sampleFront();
-          let samples;
+          let trace;
           try {
             await playOnly(true);
             await until(
@@ -865,11 +1065,11 @@ async function mode(separate) {
             );
             await delay(1500);
           } finally {
-            samples = await stop();
+            trace = await stop();
           }
           return {
-            samples,
-            stolen: samples.filter((x) => x.hwnd !== found),
+            ...trace,
+            stolen: trace.samples.filter((x) => x.hwnd !== found),
             starts: await startSteps(),
           };
         },
