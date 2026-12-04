@@ -34,6 +34,7 @@ import reviewPr155Round6 from "./en/review-pr155-round6.mjs";
 import subtitleDownload from "./en/subtitle-download.mjs";
 import release0560Final from "./en/release-0560-final.mjs";
 import release0570 from "./en/release-0570.mjs";
+import release0580 from "./en/release-0580.mjs";
 
 export default {
   ...core,
@@ -67,6 +68,7 @@ export default {
   ...subtitleDownload,
   ...release0560Final,
   ...release0570,
+  ...release0580,
   الإعدادات: "Settings",
   "فلاتر الكتالوج": "Catalog filters",
   "كتالوج الإضافة": "Addon catalog",

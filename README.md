@@ -36,12 +36,12 @@
 
 اختر أحدث إصدار منشور من [صفحة الإصدارات](https://github.com/ABADIOSA/riwaq/releases)، واستخدم `SHA256SUMS.txt` للتحقق من البصمة. الملف غير موقّع بشهادة ناشر ويندوز، فقد يظهر تنبيه SmartScreen.
 
-### الجديد في 0.57.0 · تجريبي
+### الجديد في 0.58.0 · تجريبي
 
-- **زجاج بثلاث طبقات:** أزرار يضيئها الضوء من الأعلى بحافة لامعة وظل من جزأين، وقوائم عائمة بزجاج أكثف، ونوافذ بانعكاس عريض وحبيبات الزجاج المصنفر. النص بنفس وضوحه، و«مصمت» وتقليل الشفافية يبقيانه معتمًا (#158).
-- **شعار رِواق الرسمي** أعلى الشاشة: وحده حين تُطوى القائمة أو العجلة، ومعه اسم رِواق حين تتّسع. صفحة «الشعار والأيقونة» صارت للون الشعار فقط، وأُزيلت أنماط الشعار ورابط الصورة (#159).
-- **«Download subtitle»** بالمفرد في الواجهة الإنجليزية لأنها تحفظ ترجمة واحدة، وتُرقَّم الترجمتان إذا تشابه اسماهما (#157).
-- قائمة إجراءات العمل صارت زجاجية، وأسهم الصفوف لم تعد تُضبّب ما خلفها أثناء التمرير.
+- **استعادة النافذة بعد التصغير:** يتحقق رِواق من نافذة أدوات المشغل عند الاستعادة، ويعرض المساعدة إذا طال تعليق الواجهة. لا تزال مراجعة التعافي على ويندوز جارية (#162).
+- **فصول أوضح:** أُزيل شريط أسماء الفصول تحت شريط التقديم، ويظهر اسم الفصل يمين الوقت تحت المعاينة، واسم الفصل الحالي زر يفتح قائمة كل الفصول بوقت بدايتها (#163).
+- **زجاج أدق:** حافة علوية يلمسها الضوء وظل خفيف أسفلها، وحافة لامعة للقوائم والنوافذ، وحالات موحّدة لأزرار شريط المشغل (#158).
+- **خط اسم رِواق:** يظهر الاسم بجوار الشعار بخط سينمائي بالعربية والإنجليزية ويعمل دون اتصال (#159).
 
 الإصدارات السابقة في [سجل الإصدارات](docs/CHANGELOG.md).
 
@@ -115,12 +115,12 @@ Riwaq brings Stremio addons into a right-to-left Arabic interface, also availabl
 
 Choose the newest published release from the [releases page](https://github.com/ABADIOSA/riwaq/releases) and use `SHA256SUMS.txt` to verify the files. The files carry no Windows publisher signature, so SmartScreen may warn.
 
-### What's new in 0.57.0 · Beta
+### What's new in 0.58.0 · Beta
 
-- **Glass in three levels:** buttons lit from above with a bright edge and a two-part shadow, floating menus in a denser glass, and dialogs with a broad reflection and a frosted grain. Text reads as clearly as before, and Solid and reduced transparency keep it opaque (#158).
-- **Riwaq's official mark** in the top bar: on its own when the menu or the wheel is collapsed, with Riwaq's name when it is expanded. The "Logo & icon" page now sets the logo's colour only; the logo styles and the picture link are gone (#159).
-- **"Download subtitle"** is singular, since it saves one subtitle, and two subtitles with the same name are numbered (#157).
-- A title's actions menu is glass now, and row arrows no longer blur what is behind them while you scroll.
+- **Window restore after minimising:** Riwaq checks the player controls on restore and can offer help when the interface becomes unresponsive. Windows recovery is still under review (#162).
+- **Clearer chapters:** the strip of chapter names under the timeline is gone, the chapter's name shows right of the time under the preview, and the current chapter's name is a button that opens every chapter with its start time (#163).
+- **Finer glass:** a top edge that catches the light with a faint shade at its foot, a bright rim on menus and dialogs, and one set of states for the player bar's controls (#158).
+- **Riwaq wordmark:** the name beside the mark uses a cinematic typeface in Arabic and English, bundled for offline use (#159).
 
 Earlier releases are in the [changelog](docs/CHANGELOG.md).
 

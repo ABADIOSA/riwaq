@@ -11,6 +11,8 @@ export default {
     "The picture is hidden behind another page now, and the controls show with it",
   "أدوات رِواق لم تؤكد أنها تعمل لهذه المشاهدة، فأدوات MPV تعمل احتياطاً. F8 يستعيدها":
     "Riwaq's controls have not confirmed they work for this viewing, so MPV's stand in. F8 brings them back",
+  "برنامج آخر في الواجهة، فتتنحى أدوات رِواق عن نافذة MPV وتعمل أدوات MPV حتى تعود إلى المشاهدة":
+    "Another program is in front, so Riwaq's controls step aside from MPV's window and MPV's own controls work until you return to the viewing",
   "تعذّر وضع أدوات رِواق فوق نافذة MPV، فأدوات MPV تعمل احتياطاً. F8 يعيد المشاهدة داخل رِواق":
     "Riwaq's controls could not be laid over MPV's window, so MPV's stand in. F8 restarts the viewing inside Riwaq",
   "أدوات رِواق تعمل لكنها مخفية الآن":

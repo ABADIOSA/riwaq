@@ -23,10 +23,10 @@ import { IconButton } from "./UI.jsx";
 import PlayerDock from "./PlayerDock.jsx";
 import PlaybackChoices from "./PlaybackChoices.jsx";
 import {
-  ChapterNow,
-  ChapterStrip,
+  ChapterMenu,
   ChapterTicks,
   EndsAt,
+  SeekLabel,
   TimeCounter,
   VolumeControl,
   VolumeOsd,
@@ -54,6 +54,11 @@ export default function PlayerView({
   const surface = useRef(),
     [dock, setDock] = useState(null),
     [quick, setQuick] = useState(null),
+    // The chapter list beside the counter (issue #163); the native picture
+    // steps aside while it is open, as it does for the other menus.
+    [chapterMenu, setChapterMenu] = useState(false),
+    // The time and chapter under the pointer on the timeline ({x, w, t}).
+    [seekHover, setSeekHover] = useState(null),
     // The right-click menu ({x, y}); the native picture steps aside while
     // it is open, as it does for any HTML dialog.
     [menu, setMenu] = useState(null),
@@ -91,7 +96,7 @@ export default function PlayerView({
           width: r.width,
           height: r.height,
           viewportWidth: window.innerWidth,
-          visible: !hidden && !menu && !quick,
+          visible: !hidden && !menu && !quick && !chapterMenu,
         }).catch(() => {});
     });
     const observer = new ResizeObserver(reporter.schedule);
@@ -104,7 +109,7 @@ export default function PlayerView({
       window.removeEventListener("resize", reporter.schedule);
       call("videoBounds", { visible: false }).catch(() => {});
     };
-  }, [mini, hidden, immersive, hudMode, !!dock, !!menu, !!quick]);
+  }, [mini, hidden, immersive, hudMode, !!dock, !!menu, !!quick, chapterMenu]);
   useEffect(() => {
     const onKey = (e) => {
       if (hidden) return;
@@ -283,7 +288,23 @@ export default function PlayerView({
               <Radio size={14} /> مباشر
             </span>
           )}
-          <span className="seek-track">
+          <span
+            className="seek-track"
+            onPointerMove={(e) => {
+              if (player.live || !(player.duration > 0)) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const x = Math.max(
+                0,
+                Math.min(rect.width, e.clientX - rect.left),
+              );
+              setSeekHover({
+                x,
+                w: rect.width,
+                t: (x / (rect.width || 1)) * player.duration,
+              });
+            }}
+            onPointerLeave={() => setSeekHover(null)}
+          >
             <input
               type="range"
               aria-label="موضع التشغيل"
@@ -306,6 +327,19 @@ export default function PlayerView({
                   }}
                 />
               ))}
+            {seekHover && !mini && (
+              <SeekLabel
+                time={seekHover.t}
+                marks={chapters}
+                className="theater-seek-label"
+                style={{
+                  left: Math.max(
+                    90,
+                    Math.min((seekHover.w || 0) - 90, seekHover.x),
+                  ),
+                }}
+              />
+            )}
             {player.abLoop && player.duration > 0 && (
               <i
                 className="seek-loop"
@@ -317,14 +351,6 @@ export default function PlayerView({
             )}
           </span>
         </div>
-        {!mini && (
-          <ChapterStrip
-            marks={chapters}
-            position={player.position}
-            duration={player.duration}
-            onSeek={(at) => command("seek", at)}
-          />
-        )}
         <div className="theater-actions">
           <div className="button-row">
             <IconButton
@@ -403,7 +429,14 @@ export default function PlayerView({
             )}
             <TimeCounter player={player} />
             {!mini && (
-              <ChapterNow marks={chapters} position={player.position} />
+              <ChapterMenu
+                marks={chapters}
+                position={player.position}
+                videoId={player.videoId}
+                open={chapterMenu}
+                onOpenChange={setChapterMenu}
+                onSeek={(at) => command("seek", at)}
+              />
             )}
           </div>
           <div className="button-row">

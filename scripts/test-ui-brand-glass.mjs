@@ -26,12 +26,14 @@ const browser = await chromium.launch({
   executablePath: process.env.RIWAQ_CHROMIUM || undefined,
 });
 const outside = [];
+const fontRequests = [];
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   colorScheme: "dark",
 });
 await context.route(/^https?:\/\//, (route) => {
   const url = new URL(route.request().url());
+  if (route.request().resourceType() === "font") fontRequests.push(url);
   if (url.hostname === "127.0.0.1") return route.continue();
   outside.push(url.href);
   return route.abort("internetdisconnected");
@@ -109,6 +111,155 @@ await call("install", { url: `${fixture.base}/manifest.json` });
 await call("settings", { seenVersion: (await call("init")).update?.current });
 
 // --- #159: the brand follows the navigation --------------------------------
+await check(
+  "wordmark: the bundled face draws both scripts offline with readable contrast",
+  async () => {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("DOM.enable");
+    await cdp.send("CSS.enable");
+    const name = brand.locator(".riwaq-brand-name");
+    try {
+      for (const lang of ["ar", "en"]) {
+        for (const [mode, navStyle] of [
+          ["dark", "wheel"],
+          ["light", "rail"],
+        ]) {
+          await appearance(
+            { mode, navStyle, glass: "on" },
+            {
+              uiLanguage: lang,
+              wheelOpen: true,
+              sidebarCollapsed: false,
+            },
+          );
+          const word = lang === "ar" ? "رِواق" : "Riwaq";
+          assert.equal((await name.innerText()).trim(), word);
+          assert.deepEqual(
+            await name.evaluate(async (el) => {
+              const faces = await document.fonts.load(
+                '700 25px "Riwaq Wordmark"',
+                el.textContent,
+              );
+              return faces.map((face) => face.status);
+            }),
+            ["loaded"],
+          );
+          const {
+            root: { nodeId: rootId },
+          } = await cdp.send("DOM.getDocument");
+          const { nodeId } = await cdp.send("DOM.querySelector", {
+            nodeId: rootId,
+            selector: ".riwaq-wordmark .riwaq-brand-name",
+          });
+          const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", {
+            nodeId,
+          });
+          assert.ok(
+            fonts.length &&
+              fonts.every(
+                (font) =>
+                  font.isCustomFont &&
+                  /RiwaqWordmark/.test(font.postScriptName),
+              ),
+            JSON.stringify(fonts),
+          );
+          const families = await name.evaluate((el) =>
+            [
+              el,
+              document.body,
+              document.querySelector(".riwaq-destination"),
+            ].map((node) => getComputedStyle(node).fontFamily),
+          );
+          assert.match(families[0], /^"Riwaq Wordmark"/);
+          for (const family of families.slice(1))
+            assert.doesNotMatch(family, /Riwaq Wordmark/);
+          const { ratio } = await drawnContrast(page, name);
+          assert.ok(ratio >= 4.5, `${lang}/${mode}: ${ratio}:1`);
+          console.log(`wordmark ${lang}/${mode} ${ratio}:1`);
+          await context.setOffline(true);
+          await page.evaluate(() => document.fonts.ready);
+          for (const zoom of [1, 1.25, 2]) {
+            await page.evaluate(
+              (level) => (document.documentElement.style.zoom = level),
+              zoom,
+            );
+            const bounds = await name.boundingBox();
+            assert.ok(
+              bounds && bounds.x >= 0 && bounds.x + bounds.width <= 1440,
+              `${lang}/${mode}/${zoom}: ${JSON.stringify(bounds)}`,
+            );
+            await brand.screenshot({
+              path: join(output, `wordmark-${lang}-${mode}-${zoom}.png`),
+            });
+          }
+          await page.evaluate(() =>
+            document.documentElement.style.removeProperty("zoom"),
+          );
+          await context.setOffline(false);
+        }
+        await page.emulateMedia({
+          forcedColors: "active",
+          reducedMotion: "reduce",
+        });
+        await appearance(
+          { mode: "dark", navStyle: "rail", glass: "solid" },
+          { uiLanguage: lang, sidebarCollapsed: false },
+        );
+        const colors = await name.evaluate((el) => ({
+          text: getComputedStyle(el).color,
+          background: getComputedStyle(el.closest(".riwaq-masthead"))
+            .backgroundColor,
+        }));
+        assert.notEqual(colors.text, colors.background);
+        await brand.screenshot({
+          path: join(output, `wordmark-${lang}-forced-solid.png`),
+        });
+        await page.emulateMedia({
+          forcedColors: "none",
+          reducedMotion: "no-preference",
+        });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.locator(".riwaq-drawer-trigger").click();
+        const drawer = page.locator(
+          ".riwaq-nav-dialog[open] .riwaq-drawer-brand",
+        );
+        assert.equal(
+          (await drawer.innerText()).trim(),
+          lang === "ar" ? "رِواق" : "Riwaq",
+        );
+        assert.match(
+          await drawer
+            .locator(".riwaq-brand-name")
+            .evaluate((el) => getComputedStyle(el).fontFamily),
+          /^"Riwaq Wordmark"/,
+        );
+        await drawer.screenshot({
+          path: join(output, `wordmark-${lang}-drawer.png`),
+        });
+        await page.keyboard.press("Escape");
+        await page.setViewportSize({ width: 1440, height: 900 });
+      }
+      assert.ok(
+        fontRequests.some((url) =>
+          /riwaq-wordmark.*\.woff2$/.test(url.pathname),
+        ),
+      );
+      assert.ok(fontRequests.every((url) => url.hostname === "127.0.0.1"));
+    } finally {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await context.setOffline(false);
+      await page.emulateMedia({
+        forcedColors: "none",
+        reducedMotion: "no-preference",
+      });
+      await page.evaluate(() =>
+        document.documentElement.style.removeProperty("zoom"),
+      );
+      await cdp.detach();
+    }
+  },
+);
+
 for (const lang of ["ar", "en"])
   for (const [nav, open, layout, axis] of [
     ["wheel", false, "mark", 56],
@@ -533,6 +684,50 @@ await check(
       5,
       JSON.stringify(looks, null, 1),
     );
+  },
+);
+
+await check(
+  "#158 0.58: controls have a lit top edge; menus and dialogs a specular rim",
+  async () => {
+    for (const mode of ["dark", "light"]) {
+      await appearance({ mode, glass: "on" }, { uiLanguage: "en" });
+      const edge = await page
+        .locator("main .secondary")
+        .first()
+        .evaluate((el) => {
+          const c = getComputedStyle(el);
+          return {
+            top: c.borderTopColor,
+            side: c.borderLeftColor,
+            foot: c.borderBottomColor,
+          };
+        });
+      assert.notEqual(edge.top, edge.foot, `${mode}: ${JSON.stringify(edge)}`);
+      await openDialog();
+      const dialog = await style(".modal[open]", [
+        "backgroundImage",
+        "borderTopColor",
+        "backdropFilter",
+      ]);
+      assert.match(dialog.backgroundImage, /linear-gradient/, `${mode} rim`);
+      assert.equal(
+        dialog.borderTopColor,
+        "rgba(0, 0, 0, 0)",
+        `${mode}: rim drawn`,
+      );
+      assert.notEqual(dialog.backdropFilter, "none", `${mode}: still level 3`);
+      await page.keyboard.press("Escape");
+      await page.locator(".modal[open]").waitFor({ state: "detached" });
+    }
+    // Solid keeps a plain border.
+    await appearance({ mode: "dark", glass: "solid" });
+    await openDialog();
+    const solid = await style(".modal[open]", ["borderTopColor"]);
+    assert.notEqual(solid.borderTopColor, "rgba(0, 0, 0, 0)");
+    await page.keyboard.press("Escape");
+    await page.locator(".modal[open]").waitFor({ state: "detached" });
+    await appearance({ glass: "on" });
   },
 );
 

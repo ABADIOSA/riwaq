@@ -1,48 +1,60 @@
-## رِواق 0.57.0 · تجريبي / Beta — زجاج أوضح، وشعار رِواق، وترجمة واحدة · Clearer Glass, Riwaq's Own Mark, and One Subtitle at a Time
+## رِواق 0.58.0 · تجريبي / Beta — استعادة النافذة وفصول أوضح · Window Restore and Clearer Chapters
 
 ### الجديد
 
-- **زجاج بثلاث طبقات** (#158): الأزرار والاختيارات يضيئها الضوء من الأعلى، بقبة انعكاس تنتهي فوق النص وحافة علوية لامعة وضوء يتجمع عند قاعدتها وظل من جزأين (حيث يلمس الصفحة وحوله). القوائم العائمة (قائمة إجراءات العمل وأوقات الصلاة والتنبيهات وتلميحات العجلة) بزجاج أكثف وضبابية خلفها. والنوافذ بانعكاس عريض فوق رأسها وحبيبات خفيفة كالزجاج المصنفر وأعمق ظل. لكل حالة شكلها: عادي، ومرور، وضغط، ومختار (يضيئه لون التمييز)، وتركيز. النص بنفس وضوحه.
-- **الزجاج المصمت وتقليل الشفافية والألوان الإجبارية** تبقي كل الطبقات معتمة بلا انعكاس ولا حبيبات ولا ضبابية، و«تقليل الحركة» كما كان.
-- **شعار رِواق الرسمي** (#159): الأقواس الثلاثة من أيقونة التطبيق أعلى الشاشة بدل الأعمدة المائلة. يظهر الشعار وحده حين تكون العجلة مصغّرة أو القائمة الجانبية مطوية أو النافذة ضيقة، ومعه اسم «رِواق» حين تتّسع العجلة أو القائمة، ورأس درج التنقل في الشاشات الضيقة يحمل الشعار والاسم. يقف الشعار على محور أيقونات التنقل، والنقر عليه يفتح الرئيسية من أولها كما كان.
-- **صفحة «الشعار والأيقونة»:** لون الشعار (لون التمييز أو ذهبي رِواق) مع معاينة الحالتين، وأيقونة شريط المهام كما هي. أُزيلت «الشعار والاسم» و«الشعار فقط» و«الاسم فقط» و«صورتي» وحقل رابط الصورة. ذهبي رِواق صار أعمق على الصفحات الفاتحة ليبقى واضحًا.
-- **«Download subtitle»** (#157): في الواجهة الإنجليزية صار الخيار ورسائله بالمفرد لأنه يحفظ ملف ترجمة واحدًا بلغة واحدة. وإذا تشابه اسما ترجمتين في قائمة الاختيار تُرقَّمان. العربية «تنزيل الترجمة» كما هي.
+- **خط اسم رِواق** (#159) يظهر الاسم بجوار الشعار بالعربية والإنجليزية بخط سينمائي مضمّن يعمل دون اتصال.
 
-### تحت الغطاء
-
-- قائمة إجراءات العمل (الزر الأيمن على البطاقة) لم تأخذ زجاجها في 0.56.0 لأن القاعدة كانت تستهدف اسمًا غير موجود؛ صارت زجاجية الآن.
-- أسهم الصفوف كانت تضبّب ما خلفها (زران في كل صف) فتُعاد رسمها مع كل تمرير؛ صارت بتعبئة أكثف بلا ضبابية.
-- الإعدادات القديمة للشعار (`logoStyle` و`logoImage`) تبقى محفوظة كما هي ولا تُقرأ: جهاز ما زال على 0.56.0 في نفس الحساب، والنسخ الاحتياطية، والسمات المشاركة تحتفظ بقيمها، ولا يُطلب أي رابط صورة شعار. لا تغيير في خدمة الحسابات أو المزامنة أو التخزين المشفّر أو التشغيل أو التحديثات.
-- Flutter قُيّم مجددًا مع مرجع VyseTV (تطبيق Flutter بترخيص GPL-3.0): لم يُعتمد، ولم يُنسخ منه أي كود أو صورة؛ دُرست لقطاته العامة كمرجع بصري فقط (docs/ISSUE-158-GLASS-FLUTTER.md، docs/GLASS-MATERIAL-0.57.md).
+- **بعد التصغير** (#162): أدوات المشغل نافذة شفافة يملكها رِواق، وويندوز يخفيها مع تصغير رِواق ويعيدها بنفسه عند استعادته. إذا انتهت المشاهدة ورِواق مصغّر كانت ترجع فوق الصفحة بلا مشاهدة فتأخذ كل نقرة. الآن تُغلق في هذه الحالة، ويُعاد فحص النوافذ بعد الاستعادة والاستيقاظ وفتح القفل، دون أخذ التركيز من أي برنامج آخر.
+- **تعافٍ ذاتي** (#162):
+  - إن تعطلت صفحة رِواق تُحمَّل من جديد، ثلاث مرات كحد أقصى في خمس دقائق، ثم يقترح إعادة تشغيل رِواق.
+  - إن طال تعليقها يسألك رِواق: انتظر أو أعد تحميل الواجهة. لا يظهر السؤال فوق برنامج آخر، ولا يحدث شيء من ذلك أثناء إغلاق رِواق.
+  - إن توقفت نافذة MPV عن الاستجابة يُسجَّل ذلك في التشخيص ويخبرك رِواق أن F8 يعيد تشغيل المشغل من نفس اللحظة. لا يُعاد التشغيل ولا يتوقف من تلقاء نفسه.
+  - كل إعادة تشغيل للمشغل تحفظ حاله: المشاهدة الموقوفة تبقى موقوفة، بنفس السرعة والصوت ومسارات الصوت والترجمة.
+- **الفصول** (#163): أُزيل شريط أسماء الفصول تحت شريط التقديم وبقيت فواصلها عليه. عند المرور على الشريط يظهر اسم الفصل يمين الوقت تحت المعاينة. واسم الفصل الحالي زر يفتح قائمة الفصول بوقت بدايتها، والحالي مميَّز، وتعمل بلوحة المفاتيح.
+- **الزجاج** (#158):
+  - حافة علوية يلمسها الضوء وأسفل أغمق كسماكة الزجاج؛
+  - حافة لامعة للقوائم والنوافذ؛
+  - حالات واحدة لكل أزرار شريط المشغل؛
+  - سطح واحد لقوائم المشغل الثلاث.
+- **«الاستجابة بعد التصغير»** في التشخيص الكامل، محفوظة في الذاكرة على جهازك فقط. سياسة الخصوصية 1.4 تذكرها، ولا يُرسل شيء جديد.
 
 ### English
 
-- **Glass in three levels** (#158): buttons and choices are lit from above, with a dome of reflection that ends above the text, a bright top edge, light gathered at the foot and a shadow in two parts (where it touches the page, and around it). Floating menus (a title's actions, prayer times, notices, the wheel's tooltips) use a denser glass that blurs what is behind them. Dialogs carry a broad reflection over their head, a faint frosted grain and the deepest shadow. Each state has its own look: rest, hover, pressed, chosen (lit by the accent) and focus. Text reads as clearly as before.
-- **Solid glass, reduced transparency and forced colours** keep every level opaque, with no reflection, grain or blur; reduced motion is unchanged.
-- **Riwaq's official mark** (#159): the three arches of the app icon in the top bar, replacing the slanted bars. The mark shows on its own when the wheel is compact, the sidebar collapsed or the window narrow, and with the name "Riwaq" when the wheel or sidebar is expanded; the narrow navigation drawer is headed by the mark and the name. The mark stands on the axis of the navigation's icons, and clicking it still opens Home at its start.
-- **The "Logo & icon" page:** the logo's colour (accent or Riwaq gold) with a preview of both states, and the taskbar icon as before. "Logo and name", "Logo only", "Name only", "My image" and the picture link are gone. Riwaq gold is deeper on light pages so it stays visible.
-- **"Download subtitle"** (#157): the item and its messages are singular in English, since it saves one subtitle file in one language, and two subtitles with the same name in the choice list are numbered. The Arabic «تنزيل الترجمة» is unchanged.
+- **Riwaq wordmark** (#159) The name beside the mark has a cinematic Arabic and English typeface bundled for offline use.
 
-Under the hood: a title's actions menu (right click on a card) never got its glass in 0.56.0, because the rule named a class nothing has; it is glass now. Row arrows blurred what was behind them (two per row, repainted on every scroll); they now use a denser fill with no blur. The retired logo settings (`logoStyle`, `logoImage`) stay saved as they are and are never read: a device still on 0.56.0 in the same account, backups and shared themes keep their values, and no logo picture is ever requested. Nothing changed in the account service, sync, encrypted storage, playback or updates. Flutter was assessed again with the VyseTV reference (a GPL-3.0 Flutter app) and not adopted; none of its code or artwork was copied, and its public screenshots were studied for visual direction only.
+- **After a minimise** (#162): the player controls are a transparent window Riwaq owns. Windows hides it with a minimised Riwaq and shows it again by itself on restore. When a viewing ended while Riwaq was minimised, it came back over a page with no viewing and took every click. Now it is closed in that case, and the windows are checked again after a restore, a wake and an unlock, without taking focus from any other app.
+- **Recovery** (#162):
+  - if Riwaq's page crashes it reloads, at most three times in five minutes, then suggests restarting Riwaq;
+  - if it hangs for long, Riwaq asks: wait, or reload the interface. The question never comes up over another app, and none of this happens while Riwaq is closing;
+  - if MPV's window stops responding, the diagnostic records it and Riwaq tells you F8 restarts the player from the same moment. Nothing restarts or stops by itself;
+  - every restart of the player keeps its state: a paused viewing stays paused, with the same speed, volume, audio and subtitle tracks.
+- **Chapters** (#163): the strip of chapter names under the timeline is gone; the dividers on the timeline stay. Hovering the timeline shows the chapter's name right of the time, under the preview. The current chapter's name is a button that opens every chapter with its start time, the current one marked, with full keyboard support.
+- **Glass** (#158):
+  - a top edge that catches the light and a darker foot, like a slab's thickness;
+  - a bright rim on menus and dialogs;
+  - one set of states for every player bar control;
+  - one surface for the player's three menus.
+- **"Responsiveness after minimising"** in the full diagnostic, kept in memory on your computer only. Privacy policy 1.4 says so; nothing new is sent.
 
 ### حدود معروفة · Known limits
 
-- إصدار تجريبي. لم يُقَس أداء الزجاج على بطاقة رسومات ويندوز حقيقية: القياسات من Chromium دون واجهة على لينكس.
-- جهاز ما زال على 0.56.0 يعرض الشعار بالنمط أو الصورة التي اختارها عليه حتى يُحدَّث.
-- لم يُعتمد على HDR أو Dolby Vision أو RTX حقيقي، ولا على شاشات متعددة بدقة مختلفة أو شاشات لمس فعلية أو قارئات الشاشة، ولا بحسابات خدمات حقيقية.
-- الترجمة المدمجة داخل ملف الفيديو لا تُحفظ منفصلة.
-- الملفات موقّعة لتحديثات رِواق (Ed25519) لكنها غير موقّعة بشهادة ناشر ويندوز، فقد يظهر تنبيه SmartScreen.
+- إصدار تجريبي. أظهر اختبار ويندوز بقاء نافذة أدوات المشغل مرئية في 0.57.0 بعد انتهاء المشاهدة أثناء التصغير. مراجعة التجمّد المبلّغ عنه وآليات التعافي مستمرة في #162.
+- اختُبرت الفصول في Chromium ومع MPV على ويندوز بملف فصول تجريبي وتشغيل مضمّن.
+- قياس الزجاج المستقل يستخدم Chromium دون واجهة بتركيب برمجي. أداء بطاقة الرسومات في العرض الفعلي يحتاج قياسًا منفصلًا.
+- لا HDR أو Dolby Vision أو RTX حقيقي، ولا شاشات متعددة بدقات مختلفة، ولا قارئات شاشة، ولا حسابات خدمات حقيقية.
+- الملفات غير موقّعة بشهادة ناشر ويندوز، فقد يظهر تنبيه SmartScreen.
 
-- Beta. The glass has not been measured on a real Windows GPU: the measurements come from headless Chromium on Linux.
-- A device still on 0.56.0 shows the logo style or picture chosen on it until it updates.
-- Real HDR, Dolby Vision and RTX output, mixed-DPI multi-monitor setups, physical touchscreens, screen readers and real provider accounts are not certified.
-- Subtitles embedded inside a video file are not saved separately.
-- Updates are authenticated with Riwaq's Ed25519 signature; the files carry no Windows Authenticode publisher signature, so SmartScreen may warn.
+- Beta. In a controlled Windows run, the inactive HUD remained visible in 0.57.0 after playback stopped while minimised. Review of the reported freeze and recovery continues in #162.
+- Chapters were tested in Chromium and with a chaptered media fixture running in embedded MPV on Windows.
+- The independent glass benchmark uses headless Chromium with software compositing. Real GPU presentation needs a separate measurement.
+- Real HDR, Dolby Vision and RTX output, mixed-DPI multi-monitor setups, screen readers and real provider accounts are not certified.
+- The files carry no Windows Authenticode publisher signature, so SmartScreen may warn.
 
 ### التحقق · Verification
 
-التفاصيل وحدودها في [VERIFICATION.md](https://github.com/ABADIOSA/riwaq/blob/main/VERIFICATION.md) و[docs/GLASS-MATERIAL-0.57.md](https://github.com/ABADIOSA/riwaq/blob/main/docs/GLASS-MATERIAL-0.57.md). ليس إصدار Stable.
+التفاصيل وحدودها في [VERIFICATION.md](https://github.com/ABADIOSA/riwaq/blob/main/VERIFICATION.md):
+- [docs/ISSUE-162-MINIMIZE-FREEZE.md](https://github.com/ABADIOSA/riwaq/blob/main/docs/ISSUE-162-MINIMIZE-FREEZE.md)
+- [docs/ISSUE-163-CHAPTERS.md](https://github.com/ABADIOSA/riwaq/blob/main/docs/ISSUE-163-CHAPTERS.md)
+- [docs/GLASS-MATERIAL-0.58.md](https://github.com/ABADIOSA/riwaq/blob/main/docs/GLASS-MATERIAL-0.58.md)
 
-Details and their limits are in [VERIFICATION.md](https://github.com/ABADIOSA/riwaq/blob/main/VERIFICATION.md) and [docs/GLASS-MATERIAL-0.57.md](https://github.com/ABADIOSA/riwaq/blob/main/docs/GLASS-MATERIAL-0.57.md). This is not a Stable release.
-
-التطبيق مجاني ومفتوح المصدر بترخيص MIT. Riwaq remains free and open source under the MIT license.
+ليس إصدار Stable.

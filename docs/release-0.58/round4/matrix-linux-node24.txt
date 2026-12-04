@@ -1,0 +1,63 @@
+# Round 4 verification matrix, Linux container (no Windows)
+# Node 24.22.3 / npm 11.19.1, Electron 44.9.3 (Linux) under Xvfb, Playwright Chromium
+# One line per step: exit code and seconds; then the last result line of each log.
+
+node v24.22.3 npm 11.19.1 head 7bd8d5e20a2334247b2c3e78618b78fcbce32d6d tree 4ec0d403fa2e07063f9f01d3c94be65082f8df1e dirty=0
+npm-ci exit=0 secs=8
+npm-test exit=0 secs=30
+npm-check exit=0 secs=7
+npm-build exit=0 secs=1
+npm-build-web exit=0 secs=1
+test-ui-chapters exit=0 secs=24
+test-hud-keys exit=0 secs=7
+test-ui-feedback exit=0 secs=80
+test-ui-brand-glass exit=0 secs=43
+test-ui-browse exit=0 secs=52
+test-ui-beta exit=0 secs=55
+test-ui-nav-top exit=0 secs=56
+test-web exit=0 secs=52
+test-ui-overhaul exit=0 secs=31
+test-ui-review155 exit=0 secs=88
+test-ui-review155-round2 exit=0 secs=47
+test-web-durability exit=0 secs=10
+test-downloads-quality exit=1 secs=0
+test-smoke-ui exit=0 secs=4
+electron-install exit=0 secs=1
+recovery-native exit=0 secs=30
+npm-audit exit=1 secs=1
+dirty-after=0
+DONE
+test-downloads-quality (rerun, RIWAQ_PLAYWRIGHT set) exit=0 secs=6
+
+electron-install: 
+npm-audit: 4 high severity vulnerabilities
+npm-build-web: ✓ built in 494ms
+npm-build: ✓ built in 385ms
+npm-check: All matched files use Prettier code style!
+npm-ci: npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+npm-test: ℹ tests 1543 ℹ pass 1542 ℹ fail 0 ℹ skipped 1 
+recovery-native: <repo>/.cache/recovery-native/candidate-linux.json
+test-downloads-quality-rerun: PASS en: artwork retries while the download stays ready
+test-downloads-quality: Node.js v24.22.3
+test-hud-keys: HUD keyboard: OK
+test-smoke-ui: }
+test-ui-beta: 20/20 passed · evidence in <repo>/.cache/ui-beta
+test-ui-brand-glass: 28/28 passed
+test-ui-browse: 39/39 passed · evidence in <repo>/.cache/ui-rebuild/after
+test-ui-chapters: 23/23 passed
+test-ui-feedback: 26/26 passed · evidence in <repo>/.cache/ui-feedback
+test-ui-nav-top: 54/54 passed
+test-ui-overhaul: 17/17 passed
+test-ui-review155-round2: 16/16 passed
+test-ui-review155: 20/20 passed · evidence in <repo>/.cache/ui-review155
+test-web-durability: 35/35 passed (Chromium 158.0.8127.36)
+test-web: Web smoke passed. Screenshots in <repo>/.cache/web-smoke
+
+# Notes
+# - test-downloads-quality's first run stopped before any test: it looks for Playwright under
+#   `npm root -g` of the downloaded Node 24, which has none. The rerun on the same Node 24 with
+#   RIWAQ_PLAYWRIGHT pointing to the container's Playwright passed: 46 PASS, 0 FAIL.
+# - test-smoke-ui: 8 stages "passed", 0 "failed" in its JSON report.
+# - recovery-native: 8 required PASS, native-hang-dialog N/A (not produced on Linux); the JSON's
+#   source fingerprints equal 7bd8d5e's blobs of electron/page-recovery.mjs and core/window-life.mjs.
+# - npm-audit exits 1 whenever it lists an entry; the 4 entries are the inherited `ip` chain.

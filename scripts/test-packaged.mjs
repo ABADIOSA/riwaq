@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { createServer } from "node:net";
@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 
 const sourceMode = process.argv.includes("--source");
 const offlineMode = process.argv.includes("--offline");
+const checkWordmark = process.argv.includes("--wordmark");
 const stallLayout = process.argv.includes("--stall-layout");
 const executable = resolve(
   sourceMode
@@ -167,6 +168,77 @@ try {
     false,
     "skip never consents to metrics",
   );
+  if (checkWordmark) {
+    await send("Network.enable");
+    await send("Network.setBlockedURLs", { urls: ["http://*", "https://*"] });
+    await send("DOM.enable");
+    await send("CSS.enable");
+    for (const [language, word] of [
+      ["ar", "رِواق"],
+      ["en", "Riwaq"],
+    ]) {
+      await evaluate(`(async () => {
+        const api = window.riwaq;
+        const state = await api.call('init');
+        await api.call('settings', {uiLanguage:${JSON.stringify(language)}, wheelOpen:true, sidebarCollapsed:false, appearance:{...state.settings.appearance,navStyle:'rail'}});
+        return true;
+      })()`);
+      await send("Page.reload");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      let loaded = false;
+      let expanded = false;
+      for (let n = 0; n < 80; n++) {
+        loaded = await evaluate(`(() => {
+          const head = document.querySelector('.riwaq-wordmark');
+          const drawer = document.querySelector('.riwaq-nav-dialog');
+          if (head?.dataset.brand === 'mark' && !drawer?.open) document.querySelector('.riwaq-drawer-trigger')?.click();
+          return (drawer?.open ? drawer : head)?.querySelector('.riwaq-brand-name')?.textContent?.trim() === ${JSON.stringify(word)};
+        })()`).catch(() => false);
+        if (loaded) break;
+        if (!expanded)
+          expanded = await evaluate(`(() => {
+            const button = document.querySelector('.riwaq-collapse');
+            if (document.documentElement.lang !== ${JSON.stringify(language)} || document.querySelector('.riwaq-wordmark')?.dataset.brand !== 'mark' || !button?.getClientRects().length) return false;
+            button.click();
+            return true;
+          })()`).catch(() => false);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.ok(
+        loaded,
+        `packaged ${language} wordmark is visible ${await evaluate(`JSON.stringify({ width:innerWidth, language:document.documentElement.lang, brand:document.querySelector('.riwaq-wordmark')?.dataset.brand, drawer:!!document.querySelector('.riwaq-nav-dialog[open]') })`)}`,
+      );
+      assert.equal(
+        await evaluate(
+          `(async () => (await document.fonts.load('700 25px "Riwaq Wordmark"', ${JSON.stringify(word)})).some((face) => face.status === 'loaded'))()`,
+        ),
+        true,
+      );
+      const { root } = await send("DOM.getDocument");
+      const { nodeId } = await send("DOM.querySelector", {
+        nodeId: root.nodeId,
+        selector: await evaluate(
+          `document.querySelector('.riwaq-nav-dialog[open]') ? '.riwaq-nav-dialog .riwaq-brand-name' : '.riwaq-wordmark .riwaq-brand-name'`,
+        ),
+      });
+      const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
+      assert.ok(
+        fonts.length &&
+          fonts.every(
+            (font) =>
+              font.isCustomFont && /RiwaqWordmark/.test(font.postScriptName),
+          ),
+        JSON.stringify(fonts),
+      );
+      console.log(
+        `Packaged ${language} wordmark uses the bundled font with HTTP(S) blocked`,
+      );
+    }
+    await evaluate(
+      `document.querySelector('.riwaq-nav-dialog[open]')?.close()`,
+    );
+    await send("Network.setBlockedURLs", { urls: [] });
+  }
   const screenshot = await send("Page.captureScreenshot", { format: "png" });
   writeFileSync(
     join(output, "packaged-home.png"),
@@ -178,19 +250,42 @@ try {
     Buffer.alloc(160 * 90, 115),
     Buffer.alloc(160 * 90, 145),
   ]);
-  const video = Buffer.concat([
-    Buffer.from("YUV4MPEG2 W320 H180 F5:1 Ip A1:1 C420jpeg\n"),
-    ...Array(100).fill(frame),
-  ]);
+  const videoPath = join(output, "restart-fixture.mkv");
+  const rawPath = join(output, "restart-fixture.y4m");
+  writeFileSync(
+    rawPath,
+    Buffer.concat([
+      Buffer.from("YUV4MPEG2 W320 H180 F5:1 Ip A1:1 C420jpeg\n"),
+      ...Array(100).fill(frame),
+    ]),
+  );
+  execFileSync(
+    resolve("vendor/mpv/mpv.exe"),
+    ["--no-config", "--ovc=ffv1", "--of=matroska", `--o=${videoPath}`, rawPath],
+    { timeout: 20000, windowsHide: true },
+  );
+  const video = readFileSync(videoPath);
   let base;
   fixtureServer = createHttpServer((req, res) => {
-    if (req.url === "/video.y4m") {
-      res.writeHead(200, {
-        "Content-Type": "video/x-yuv4mpeg",
-        "Content-Length": video.length,
+    if (req.url === "/video.mkv") {
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
+      const start = range ? Number(range[1]) : 0;
+      const end = range?.[2]
+        ? Math.min(Number(range[2]), video.length - 1)
+        : video.length - 1;
+      if (start > end) {
+        res.writeHead(416, { "Content-Range": `bytes */${video.length}` });
+        return res.end();
+      }
+      res.writeHead(range ? 206 : 200, {
+        "Content-Type": "video/x-matroska",
+        "Content-Length": end - start + 1,
+        "Accept-Ranges": "bytes",
+        ...(range
+          ? { "Content-Range": `bytes ${start}-${end}/${video.length}` }
+          : {}),
       });
-      res.end(video);
-      return;
+      return res.end(video.subarray(start, end + 1));
     }
     const data =
       req.url === "/manifest.json"
@@ -204,7 +299,7 @@ try {
           }
         : {
             streams: [
-              { name: "Packaged native test", url: base + "/video.y4m" },
+              { name: "Packaged native test", url: base + "/video.mkv" },
             ],
           };
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -240,6 +335,14 @@ try {
   assert.ok(decoded, "Packaged MPV decodes actual video");
   // Keep the short fixture alive while inspecting window/HUD transitions.
   await evaluate(`window.riwaq.call('playerCommand',{action:'pause'})`);
+  await evaluate(`window.riwaq.call('playerCommand',{action:'seek',value:8})`);
+  let saved;
+  for (let i = 0; i < 60; i++) {
+    saved = await evaluate(`window.__packagedPlayer`);
+    if (saved.pause && Math.abs(saved.position - 8) <= 0.25) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(saved.pause && Math.abs(saved.position - 8) <= 0.25);
   const afterPlay = await evaluate(`window.riwaq.call('init')`);
   assert.deepEqual(
     afterPlay.queue,
@@ -289,27 +392,24 @@ try {
   }
   const recoveries = [];
   for (const stage of [1, 2]) {
-    const position = await evaluate(`window.__packagedPlayer.position`);
     await evaluate(`window.riwaq.call('playerCommand',{action:'repairVideo'})`);
     let state;
+    const recovered = () =>
+      state?.compatibilityStage === stage &&
+      state.voConfigured &&
+      state.outWidth > 0 &&
+      state.pause &&
+      Math.abs(state.position - saved.position) <= 0.25 &&
+      !state.loading;
     for (let i = 0; i < 80; i++) {
       state = await evaluate(`window.__packagedPlayer`);
-      if (
-        state?.compatibilityStage === stage &&
-        state.voConfigured &&
-        state.outWidth > 0 &&
-        state.position >= position &&
-        !state.loading
-      )
-        break;
+      if (recovered()) break;
       await new Promise((r) => setTimeout(r, 150));
     }
-    assert.equal(state.compatibilityStage, stage);
     assert.ok(
-      state.voConfigured && state.outWidth > 0 && state.position >= position,
-      "Compatibility restart decodes from the saved position",
+      recovered(),
+      `Compatibility restart ${stage} must decode while paused at ${saved.position}s (observed ${state?.position}s, pause=${state?.pause}, loaded=${!state?.loading})`,
     );
-    await evaluate(`window.riwaq.call('playerCommand',{action:'pause'})`);
     let surface;
     for (let i = 0; i < 60; i++) {
       surface = (await evaluate(`window.riwaq.call('diagnostics')`)).video;
@@ -320,7 +420,12 @@ try {
       surface.outputWindows?.some((w) => w.visible && w.width > 800),
       "Restart restores the MPV child surface",
     );
-    recoveries.push({ stage, position: state.position, surface });
+    recoveries.push({
+      stage,
+      paused: state.pause,
+      position: state.position,
+      surface,
+    });
   }
   assert.deepEqual(
     rendererErrors,

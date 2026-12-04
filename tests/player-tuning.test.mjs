@@ -655,30 +655,70 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   const main = read("../electron/main.mjs");
   assert.match(main, /processWindow\(player\?\.child\?\.pid\)/);
   assert.match(main, /screen\.screenToDipRect\(null, r\)/);
-  assert.match(main, /hud\.setAlwaysOnTop\(separate, "screen-saver"\)/);
-  assert.match(main, /if \(separate\) hud\.moveTop\(\)/);
-  assert.match(main, /hudHealth\.usable\(player\?\.state\)/);
+  // Topmost and raised over MPV's window only while Riwaq or its MPV is in
+  // front, by every placement, and withdrawn while another program is
+  // (core/window-life.mjs hudPolicy, 0.58 round 4); who is in front comes
+  // from Win32 (frontRole); electron/hud-order.mjs carries the plan out.
+  const order = read("../electron/hud-order.mjs");
+  assert.match(order, /hud\.setAlwaysOnTop\(true, "screen-saver"\)/);
+  assert.match(order, /if \(plan\.stack === "top"\) \{\n\s+hud\.moveTop\(\);/);
+  assert.doesNotMatch(order, /stack === "mpv"/);
+  assert.match(main, /hudPolicy\(\{\n\s+enabled: overlayEnabled\(\),/);
+  assert.match(main, /front = exists \? hudFront\(native\) : "none"/);
+  assert.match(main, /\.\.\.foregroundWindow\(\),/);
+  assert.match(main, /hudHealth\.usable\(state\)/);
   assert.match(
     main,
-    /player\?\.setCovered\(!!\(separate && hud\.isVisible\(\)\)\)/,
+    /player\?\.setCovered\(!!\(plan\.covered && hud\.isVisible\(\)\)\)/,
   );
-  // MPV's own window is followed every 400 ms; inside Riwaq's window every
-  // surface change already places the HUD.
+  // MPV's own window and the front are followed every 400 ms and at a
+  // blur; inside Riwaq's window every surface change already places the HUD.
   assert.match(
     main,
-    /if \(player\.state\.active && player\.state\.separate\) placeHud\(\)/,
+    /function followFront\(\) \{\n\s+followDialog\(\);\n\s+if \(!player\?\.state\.active \|\| !player\.state\.separate\) return;[\s\S]{0,200}?player\.keepShown\(\);\s*placeHud\(\);\n\}/,
   );
+  assert.match(main, /setInterval\(followFront, 400\)/);
   assert.doesNotMatch(main, /MPV hides the pointer in its own HDR window\./);
   const host = read("../electron/video-host.mjs");
   assert.match(host, /FindWindowExW/);
   assert.match(host, /findWindow\(null, null, "mpv", null\)/);
   assert.match(host, /GetWindowThreadProcessId/);
-  // Read only: another program's window is never moved or restyled.
-  const lookup = host.slice(host.indexOf("export function processWindow"));
-  assert.doesNotMatch(
-    lookup.slice(0, lookup.indexOf("export class")),
-    /move\(|setStyle\(|showAsync\(/,
+  // Read only: another program's window is never moved, restyled or
+  // activated, and the foreground is only read.
+  const body = (name) => {
+    const at = host.indexOf(`export function ${name}(`);
+    return host.slice(at, host.indexOf("\n}\n", at));
+  };
+  for (const name of ["handleOf", "foregroundWindow", "processWindow"])
+    assert.doesNotMatch(body(name), /move\(|setStyle\(|show(Async)?\(/);
+  // Round 6's writes to MPV's window: Riwaq's own MPV, started minimised,
+  // restored without activation (SW_SHOWNOACTIVATE) or, hidden, shown
+  // without it (SW_SHOWNA), never moved or restyled, posted so MPV's
+  // thread is never waited on; and brought forward only by
+  // activateMpvWindow (tests/hud-lifecycle.test.mjs).
+  const present = body("presentMpvWindow");
+  assert.match(present, /const h = ownedMpvWindow\(pid\);/);
+  assert.match(
+    present,
+    /if \(!isIconic\(h\)\) return "unchanged";\n\s+return showAsync\(h, 4\)/,
   );
+  assert.match(
+    present,
+    /if \(isVisible\(h\) \|\| isIconic\(h\)\) return "unchanged";\n\s+return showAsync\(h, 8\)/,
+  );
+  assert.doesNotMatch(present, /move\(|setStyle\(|show\(|setForeground\(/);
+  assert.doesNotMatch(
+    body("mpvWindowState"),
+    /move\(|setStyle\(|show(Async)?\(/,
+  );
+  // And one of Riwaq's own windows (a dialog in front) lifted into the
+  // topmost band or lowered from it, never activated, never another
+  // process's window (core/transition.mjs dialogPlan).
+  const lift = body("dialogTopmost");
+  assert.match(lift, /processOf\(handle\) !== process\.pid/);
+  assert.match(lift, /0x0010/); // SWP_NOACTIVATE
+  assert.doesNotMatch(lift, /move\(|setStyle\(|show(Async)?\(/);
+  assert.doesNotMatch(host, /SetWinEventHook|AttachThreadInput/);
   const hudPage = read("../src/components/Hud.jsx");
   assert.match(hudPage, /player\.separate && SEPARATE_HIDDEN\.has\(id\)/);
   const player = read("../electron/player.mjs");

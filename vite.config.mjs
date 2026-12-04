@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -29,9 +30,20 @@ export const translatingRuntime = {
   },
 };
 
+export const wordmarkLicense = {
+  name: "riwaq-wordmark-license",
+  generateBundle() {
+    this.emitFile({
+      type: "asset",
+      fileName: "licenses/riwaq-wordmark-OFL.txt",
+      source: readFileSync(here("./src/fonts/riwaq-wordmark-OFL.txt")),
+    });
+  },
+};
+
 export default defineConfig({
   base: "./",
-  plugins: [react(jsxLanguage.plugin), translatingRuntime],
+  plugins: [react(jsxLanguage.plugin), translatingRuntime, wordmarkLicense],
   resolve: { alias: jsxLanguage.alias },
   build: { outDir: "dist" },
 });

@@ -15,6 +15,12 @@ import {
   nativeHudKey,
   restoreCursor,
 } from "./native-hud-input.mjs";
+import {
+  foreground,
+  rootAt,
+  screenPoint,
+  windowHandles,
+} from "./native-fixture.mjs";
 
 if (process.platform !== "win32")
   throw new Error("Run the native HUD test on Windows");
@@ -77,11 +83,17 @@ execFileSync(
   ],
   { timeout: 20000, windowsHide: true, stdio: "pipe" },
 );
-const video = readFileSync(join(output, "fixture.mkv"));
+// An optional local 60 s Matroska fixture with chapter starts at 0, 20 and
+// 40 seconds extends this test to MPV's real chapter-list property.
+const chapterFixture = process.env.RIWAQ_TEST_CHAPTER_MEDIA;
+const video = readFileSync(chapterFixture || join(output, "fixture.mkv"));
 const subtitle = "1\n00:00:00,000 --> 00:01:00,000\nHUD subtitle fixture\n";
+const recoveryPaused = process.env.RIWAQ_RECOVERY_PAUSED === "1";
+let hdrMediaRequests = 0;
 let base;
 const server = createServer((req, res) => {
   if (req.url.endsWith(".mkv")) {
+    if (req.url === "/hdr.mkv") hdrMediaRequests++;
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
     const start = range ? Number(range[1]) : 0;
     const end =
@@ -137,6 +149,9 @@ base = "http://127.0.0.1:" + server.address().port;
 const env = {
   ...process.env,
   RIWAQ_DATA_DIR: join(output, "profile-" + Date.now()),
+  // Round 5: count the HUD window's own native input messages, so a lost
+  // first click after F8 says at which layer it stopped (diagnostic only).
+  RIWAQ_INPUT_TRACE: "1",
 };
 delete env.RIWAQ_SMOKE;
 delete env.ELECTRON_RUN_AS_NODE;
@@ -240,6 +255,72 @@ try {
     // Activate our isolated test app through Windows before testing its
     // controls. A remote host's foreground browser is outside this test.
     await nativeHudClick(app, hud, hud.locator(".hud-title"));
+    if (chapterFixture) {
+      const timeline = hud.locator(".hud-track");
+      await call("playerCommand", { action: "seek", value: 15 });
+      await waitFor(
+        async () => Math.abs((await snapshot()).player.position - 15) < 3,
+        "the chapter fixture seeks to 15 seconds",
+      );
+      const chapter = hud.locator(".chapter-now");
+      const menu = hud.locator(".chapter-menu");
+      await waitFor(
+        async () => (await snapshot()).player.chapters?.length === 3,
+        "MPV reports the embedded chapters",
+      );
+      assert.equal(await hud.locator(".hud-chapter-tick").count(), 2);
+      await nativeHudHover(app, hud, timeline, 0.45);
+      await waitFor(
+        async () =>
+          (
+            await hud
+              .locator(".seek-label-chapter")
+              .textContent({ timeout: 500 })
+          )?.trim() === "المشهد الثاني",
+        "native hover shows the chapter under the pointer",
+      );
+      await hud
+        .locator(".seek-label")
+        .screenshot({ path: join(output, "native-chapter-hover.png") });
+      const before = (await snapshot()).player;
+      await nativeHudClick(app, hud, chapter);
+      await menu.waitFor();
+      const rows = menu.getByRole("menuitemradio");
+      assert.equal(await rows.count(), 3);
+      assert.match(await rows.nth(1).textContent(), /0:20.*المشهد الثاني/s);
+      assert.equal(await rows.nth(0).getAttribute("aria-checked"), "true");
+      await hud
+        .locator(".hud-stage")
+        .screenshot({ path: join(output, "native-chapter-menu.png") });
+      await nativeHudClick(app, hud, rows.nth(2));
+      await waitFor(
+        async () => Math.abs((await snapshot()).player.position - 40) < 3,
+        "a native click seeks to chapter 3",
+      );
+      await nativeHudClick(app, hud, chapter);
+      await nativeHudKey(app, 38); // Arrow Up
+      await nativeHudKey(app, 13); // Enter
+      await waitFor(
+        async () => Math.abs((await snapshot()).player.position - 20) < 3,
+        "native keyboard selection seeks to chapter 2",
+      );
+      const after = (await snapshot()).player;
+      assert.equal(after.pause, before.pause);
+      assert.equal(after.volume, before.volume);
+      assert.equal(
+        await chapter.evaluate((button) => button === document.activeElement),
+        true,
+      );
+      checks.push(
+        "real embedded MPV chapters: hover, pointer seek, keyboard seek and focus",
+      );
+      await nativeHudClick(app, hud, hud.getByTitle("إيقاف المشاهدة"));
+      await waitFor(
+        async () => !(await snapshot()).player.active,
+        "chapter fixture stops",
+      );
+      break;
+    }
     await hud.evaluate(() => {
       window.nativeEvents = [];
       window.nativeKeys = [];
@@ -471,10 +552,26 @@ try {
       true,
       "reload hydrates paused playback",
     );
+    // The DOM can hydrate before main acknowledges the new HUD's bounds.
+    // Let production show and position it before sending native input.
+    try {
+      await waitFor(async () => {
+        const { controls } = await call("diagnostics");
+        return (
+          controls.ready && controls.visible && controls.covered === separate
+        );
+      }, "production restores the native HUD after reload");
+    } catch (error) {
+      const { controls } = await call("diagnostics");
+      console.log(JSON.stringify({ separate, controlsAfterReload: controls }));
+      throw error;
+    }
     await nativeHudClick(
       app,
       hud,
       hud.getByTitle("تشغيل أو إيقاف مؤقت (Space)"),
+      0.5,
+      { arrange: false },
     );
     await waitFor(
       async () => !(await snapshot()).player.pause,
@@ -484,6 +581,8 @@ try {
       app,
       hud,
       hud.getByTitle("تشغيل أو إيقاف مؤقت (Space)"),
+      0.5,
+      { arrange: false },
     );
     await waitFor(
       async () => (await snapshot()).player.pause,
@@ -531,12 +630,67 @@ try {
         async () => (await snapshot()).player.duration > 0,
         "the recovery viewing starts",
       );
+      const selectedTracks = (state) =>
+        state.tracks
+          .filter((t) => t.selected && ["audio", "sub"].includes(t.type))
+          .map(({ type, id, lang, codec, external, addonKey, title }) => ({
+            type,
+            id,
+            lang,
+            codec,
+            external,
+            addonKey,
+            title,
+          }));
+      const readPlayback = async () => {
+        const state = (await call("hudSnapshot")).player;
+        const { videoId, position, pause, speed, volume, muted } = state;
+        return {
+          videoId,
+          position,
+          pause,
+          speed,
+          volume,
+          muted,
+          tracks: selectedTracks(state),
+        };
+      };
+      const [subtitleSource] = await call("subtitles");
+      assert.ok(subtitleSource, "the recovery viewing has a local subtitle");
+      await call("subtitle", { key: subtitleSource.key });
+      await call("playerCommand", { action: "speed", value: 1.5 });
+      await call("playerCommand", { action: "volume", value: 73 });
+      if (!(await readPlayback()).muted)
+        await call("playerCommand", { action: "mute" });
+      if ((await readPlayback()).pause !== recoveryPaused)
+        await call("playerCommand", { action: "pause" });
+      await waitFor(async () => {
+        const p = await readPlayback();
+        return (
+          p.pause === recoveryPaused &&
+          p.muted === true &&
+          p.speed === 1.5 &&
+          p.volume === 73 &&
+          p.tracks.some((t) => t.type === "audio") &&
+          p.tracks.some((t) => t.type === "sub")
+        );
+      }, "MPV acknowledges the non-default state and tracks before recovery");
       await call("playerCommand", { action: "seek", value: 12 });
       await waitFor(
         async () => (await snapshot()).player.position >= 10,
         "the recovery position is saved",
       );
-      await nativeHudClick(app, hud, hud.locator(".hud-title"));
+      await nativeHudClick(app, hud, hud.locator(".hud-title"), 0.5, {
+        arrange: false,
+      });
+      const playbackBeforeRecovery = await readPlayback();
+      const sourceRequestsBeforeRecovery = hdrMediaRequests;
+      console.log(
+        JSON.stringify({
+          playbackBeforeRecovery,
+          sourceRequestsBeforeRecovery,
+        }),
+      );
       const recoveryDebug = await hud.context().newCDPSession(hud);
       await recoveryDebug.send("Debugger.enable");
       await recoveryDebug.send("Debugger.pause");
@@ -547,41 +701,136 @@ try {
           return p.active && !p.separate && !p.loading && p.position >= 10;
         }, "native F8 recovers playback even while the HUD renderer is frozen");
       } finally {
-        await recoveryDebug.send("Debugger.resume");
-        await recoveryDebug.detach();
+        // Since round 5 F8 closes the frozen HUD and makes a new one, so its
+        // debugging session may already be gone with it.
+        await recoveryDebug.send("Debugger.resume").catch(() => {});
+        await recoveryDebug.detach().catch(() => {});
       }
       assert.equal(
         (await call("init")).settings.hdrMode,
         "window",
         "saved HDR preference is preserved",
       );
+      // The viewing inside Riwaq gets a new controls window, as any new
+      // viewing does (0.58 round 5): the frozen one is closed, never
+      // carried over from MPV's on-top window. Nothing here raises, focuses
+      // or arranges the new window: the click below is the viewer's first.
+      const frozen = hud;
+      await waitFor(
+        async () =>
+          frozen.isClosed() &&
+          app
+            .windows()
+            .some((page) => page !== frozen && page.url().endsWith("#hud")),
+        "F8 replaces the frozen HUD with a new controls window",
+      );
+      hud = app
+        .windows()
+        .find((page) => page !== frozen && page.url().endsWith("#hud"));
+      hud.setDefaultTimeout(10000);
+      hud.on("pageerror", (e) => errors.push(e.message));
+      {
+        const { transitions } = (await call("diagnostics")).controls;
+        assert.ok(
+          transitions?.counts?.recover >= 1,
+          "the transition log names the recovery",
+        );
+        console.log(JSON.stringify({ recoveryTransitions: transitions }));
+      }
       await waitFor(async () => {
         const controls = (await call("diagnostics")).controls;
         return controls.ready && controls.visible && !controls.covered;
       }, "the resumed renderer and embedded HUD finish the recovery transition");
       await hud.getByTitle("تصغير ومتابعة التصفح").waitFor();
+      const playbackAtHydration = await readPlayback();
+      const stateRestored = await waitFor(async () => {
+        const after = await readPlayback();
+        const before = playbackBeforeRecovery;
+        return (
+          hdrMediaRequests > sourceRequestsBeforeRecovery &&
+          after.videoId === before.videoId &&
+          after.pause === before.pause &&
+          after.muted === before.muted &&
+          after.speed === before.speed &&
+          after.volume === before.volume &&
+          JSON.stringify(after.tracks) === JSON.stringify(before.tracks)
+        );
+      }, "the recovered MPV opens the same source with the same non-default state and tracks").then(
+        () => true,
+        () => false,
+      );
+      const playbackAfterRecovery = await readPlayback();
+      console.log(
+        JSON.stringify({
+          playbackBeforeRecovery,
+          playbackAfterRecovery,
+          positionAtHydration: playbackAtHydration.position,
+          sameHdrFixture: hdrMediaRequests > sourceRequestsBeforeRecovery,
+        }),
+      );
+      const drift =
+        playbackAtHydration.position - playbackBeforeRecovery.position;
+      const positionRestored = recoveryPaused
+        ? Math.abs(drift) < 0.5
+        : drift >= -0.5 && drift < 8;
+      const stop = hud.getByTitle("إيقاف المشاهدة");
       await hud.evaluate(() => {
         window.recoveryClicks = [];
-        document.addEventListener(
-          "click",
-          (event) =>
-            window.recoveryClicks.push(
-              event.target.closest("button")?.title || event.target.className,
-            ),
-          { capture: true, once: true },
-        );
+        for (const type of ["pointerdown", "pointerup", "click"])
+          document.addEventListener(
+            type,
+            (event) => {
+              window.recoveryClicks.push({
+                type,
+                target:
+                  event.target.closest("button")?.title ||
+                  event.target.className,
+              });
+            },
+            { capture: true, once: true },
+          );
       });
-      await hud.mouse.move(20, 20);
-      await hud.mouse.move(60, 60);
-      await nativeHudClick(app, hud, hud.getByTitle("إيقاف المشاهدة"));
+      await nativeHudHover(app, hud, stop);
+      const point = await screenPoint(app, hud, stop);
+      const beforeStop = {
+        handles: await windowHandles(app),
+        foreground: foreground(),
+        hit: rootAt(point),
+        controls: (await call("diagnostics")).controls,
+        domTarget: await stop.evaluate((button) => {
+          const bounds = button.getBoundingClientRect();
+          return (
+            document
+              .elementFromPoint(
+                bounds.left + bounds.width / 2,
+                bounds.top + bounds.height / 2,
+              )
+              ?.closest("button")?.title ?? null
+          );
+        }),
+      };
+      console.log(JSON.stringify({ beforeRecoveredStop: beforeStop }));
+      await nativeHudClick(app, hud, stop, 0.5, { arrange: false });
       console.log(
         JSON.stringify({
           recoveryClicks: await hud.evaluate(() => window.recoveryClicks),
+          foregroundAfter: foreground(),
+          // Layered: what the HUD page counted (and, with
+          // RIWAQ_INPUT_TRACE=1, the HUD window's own messages).
+          input: (await call("diagnostics")).controls.input,
         }),
       );
       await waitFor(
         async () => !(await call("hudSnapshot")).player.active,
         "recovered playback stops",
+      );
+      assert.ok(
+        stateRestored,
+        "the recovered MPV opens the same source with the same non-default state and tracks",
+      );
+      assert.ok(
+        positionRestored,
+        "the recovered position matches the saved playing or paused position",
       );
       checks.push(
         "native Windows F8 with the HUD renderer frozen resumes inside Riwaq and preserves the saved HDR preference",
