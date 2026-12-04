@@ -18,7 +18,7 @@
  * - MPV's own window took the foreground from another program when a
  *   viewing was replaced behind it (`mpvMayActivate`).
  * - A dialog of Riwaq's own that holds the foreground lay under MPV's
- *   on-top window and the HUD (`dialogLift`).
+ *   on-top window and the HUD (`dialogPlan`).
  *
  * `TransitionLog` keeps the steps for the diagnostic: words, flags and
  * small numbers only (no titles, handles, addresses or paths).
@@ -236,44 +236,71 @@ export function presentAction({ window = null, idle = false } = {}) {
 }
 
 /**
- * A dialog of Riwaq's own (front "riwaq": the page-recovery question, a
- * file chooser, a confirmation) that holds the foreground during a viewing
- * in MPV's own on-top window lies beneath that window, which stays on top
- * (`--ontop`, the owner's choice). It is lifted into the topmost band,
- * without activation, exactly while it holds the foreground and MPV's
- * window covers the screen; then it goes back to the normal band. A window
- * the HUD owns (the subtitle save dialog) is already above the HUD and is
- * never touched.
+ * A dialog of Riwaq's own (the page-recovery question, a file chooser, a
+ * confirmation) that holds the foreground during a viewing in MPV's own
+ * on-top window lies beneath that window, which stays on top (`--ontop`,
+ * the owner's choice). It is lifted into the topmost band, without
+ * activation, exactly while it holds the foreground and MPV's window
+ * covers the screen; then it goes back to the normal band. 0.58 round 6
+ * (Codex's code review of round 5's rule):
  *
- * Input: `covered` (MPV's window is shown and not minimised during an
- * active separate viewing), `front` (frontRole), `foreground` (its handle),
- * `owner` (the foreground window's owner), `hud` (the HUD's handle),
- * `lifted` (the window lifted before, or null), `closing`.
- * Answer: `{ lift, lower, hold }`: the handle to lift now (newly), the
- * handle to lower, and the handle that should be in the topmost band now
- * (new or kept). Main lifts `hold` again at each follow, because MPV puts
- * its own window back on top of the band whenever it configures it
- * (w32_common.c update_window_state: SetWindowPos HWND_TOPMOST).
+ * - Identity is verified, not inferred from the process: the window in
+ *   front must be a system dialog (`dialog`: Win32 class "#32770", the
+ *   class of message boxes, task dialogs and file choosers) of Riwaq's
+ *   process (front "riwaq"), owned by Riwaq's main window or by no window
+ *   (the page-recovery question has no parent). Any other window of the
+ *   process is never moved. A window the HUD owns (the subtitle save
+ *   dialog) is already above the HUD and is never touched; one that is
+ *   topmost by itself is left as it is (never tracked, never lowered).
+ * - Each window Riwaq lifted is tracked by its own handle (`lifted`:
+ *   `[{ handle, exists, topmost }]`, read from Win32 at this follow), so a
+ *   second dialog (A then B) never makes Riwaq forget the first.
+ * - A window is forgotten only once Windows shows it lowered (no longer
+ *   topmost) or gone; a lowering posted with SWP_ASYNCWINDOWPOS is a
+ *   request, not proof, so it is asked again at each follow until then.
+ *
+ * Answer: `{ hold, lift, lower, forget }`: the window that should be in
+ * the topmost band now (asked again at each follow: MPV puts its window
+ * back on top of the band whenever it configures it, w32_common.c
+ * update_window_state), whether it is newly lifted (to track), the tracked
+ * windows to lower now, and the tracked windows to forget with why
+ * (`lowered` or `gone`).
  */
-export function dialogLift({
+export function dialogPlan({
   covered = false,
   front = "none",
   foreground = null,
+  dialog = false,
   owner = null,
+  topmost = false,
+  main = null,
   hud = null,
-  lifted = null,
+  lifted = [],
   closing = false,
 } = {}) {
   const ownedByHud = !!hud && owner === hud;
+  const ownedHere = owner == null || (!!main && owner === main);
   const wanted =
-    !closing && covered && front === "riwaq" && !!foreground && !ownedByHud
+    !closing &&
+    covered &&
+    front === "riwaq" &&
+    dialog === true &&
+    !!foreground &&
+    !ownedByHud &&
+    ownedHere
       ? foreground
       : null;
-  return {
-    lift: wanted && wanted !== lifted ? wanted : null,
-    lower: lifted && lifted !== wanted ? lifted : null,
-    hold: wanted,
-  };
+  const known = !!wanted && lifted.some((w) => w.handle === wanted);
+  const hold = wanted && (known || !topmost) ? wanted : null;
+  const lower = [];
+  const forget = [];
+  for (const w of lifted) {
+    if (w.handle === hold) continue;
+    if (!w.exists) forget.push({ handle: w.handle, reason: "gone" });
+    else if (!w.topmost) forget.push({ handle: w.handle, reason: "lowered" });
+    else lower.push(w.handle);
+  }
+  return { hold, lift: hold && !known ? hold : null, lower, forget };
 }
 
 /** Clamped counter for input reports: a non-negative integer, or 0. */

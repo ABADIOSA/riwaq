@@ -713,7 +713,7 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   );
   // And one of Riwaq's own windows (a dialog in front) lifted into the
   // topmost band or lowered from it, never activated, never another
-  // process's window (core/transition.mjs dialogLift).
+  // process's window (core/transition.mjs dialogPlan).
   const lift = body("dialogTopmost");
   assert.match(lift, /processOf\(handle\) !== process\.pid/);
   assert.match(lift, /0x0010/); // SWP_NOACTIVATE

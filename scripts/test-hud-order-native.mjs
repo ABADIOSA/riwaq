@@ -21,7 +21,7 @@
 // `mpv-shown` entries (whether MPV was allowed to activate, and whether
 // Riwaq showed its window: shown, visible, missing). D2 over MPV's window
 // now fails unless a dialog of Riwaq's in front is lifted above it and takes
-// the click (core/transition.mjs dialogLift); D4 opens a question first and
+// the click (core/transition.mjs dialogPlan); D4 opens a question first and
 // starts a separate viewing under it.
 //
 // Round 6 (core/transition.mjs presentAction, electron/player.mjs
@@ -34,7 +34,9 @@
 // (RIWAQ_PRESENT_DELAY_MS, native runs only) and 12f switches to the
 // program inside that interval, after the new MPV's window exists and
 // before Riwaq's presentation: the gap round 5 left to MPV. Run once
-// without and once with it. RIWAQ_PACKAGED_EXE runs a packaged Riwaq.exe
+// without and once with it. D5 (round 6) opens two of Riwaq's questions
+// in turn, sends the second to the program, and ends the viewing under a
+// third: each must read lowered (WS_EX_TOPMOST off) while still open. RIWAQ_PACKAGED_EXE runs a packaged Riwaq.exe
 // (an unpacked build, never an installed copy).
 //
 // Real Electron, the real HUD window, bundled MPV, a local synthetic source
@@ -73,6 +75,7 @@ import {
   hudPage,
   isIconic,
   isVisible,
+  isWindow,
   launchRiwaq,
   loadPlaywright,
   mediaFixture,
@@ -409,7 +412,7 @@ async function mode(separate) {
         };
         // Round 5: over MPV's on-top window a dialog of Riwaq's in front is
         // lifted above it by main's follow (every 400 ms,
-        // core/transition.mjs dialogLift). Nothing here moves it.
+        // core/transition.mjs dialogPlan). Nothing here moves it.
         const asked = Date.now();
         if (lift)
           await until(() => rootAt(centre) === found, "", 1500).catch(() => {});
@@ -1148,6 +1151,125 @@ async function mode(separate) {
         },
       );
       await returnAndClick("D4. after the question closed");
+    }
+    // D5 (round 6): Riwaq's own questions over MPV's on-top window, each
+    // tracked by its own handle (core/transition.mjs dialogPlan). A is
+    // lifted; B opens with A still open: B is lifted and A goes back to the
+    // normal band while it is still open. B then loses the front to the
+    // program: lowered. C is lifted and the viewing ends under it: lowered.
+    // Each lowering is read from WS_EX_TOPMOST here and from the transition
+    // log's `dialog-lower` (requested, then lowered or gone).
+    if (separate && (await controls()).separate) {
+      const open = async (tag) => {
+        const title = `Riwaq round 6 question ${tag} ${Date.now()}`;
+        await app.evaluate(
+          ({ dialog }, [text, key]) => {
+            globalThis.__round6Questions ??= {};
+            const control = new AbortController();
+            globalThis.__round6Questions[key] = control;
+            void dialog
+              .showMessageBox({
+                title: text,
+                message: `Round 6 question ${key}`,
+                type: "question",
+                buttons: ["OK"],
+                noLink: true,
+                signal: control.signal,
+              })
+              .catch(() => {});
+          },
+          [title, tag],
+        );
+        const hwnd = await until(
+          () => {
+            const h = dialogWindow(title);
+            return h !== "0" && h;
+          },
+          "",
+          3000,
+        ).catch(() => "0");
+        const r = hwnd === "0" ? null : windowRect(hwnd);
+        const centre = r && {
+          x: r.x + Math.round(r.width / 2),
+          y: r.y + Math.round(r.height / 2),
+        };
+        const lifted =
+          !!centre &&
+          !!(await until(() => rootAt(centre) === hwnd, "", 2000).catch(
+            () => false,
+          ));
+        return {
+          tag,
+          hwnd,
+          centre,
+          lifted,
+          topmost: hwnd !== "0" && topmost(hwnd),
+        };
+      };
+      const close = (tag) =>
+        app.evaluate(
+          (_, key) => globalThis.__round6Questions?.[key]?.abort(),
+          tag,
+        );
+      const lowered = (hwnd, ms = 2500) =>
+        until(() => isWindow(hwnd) && !topmost(hwnd), "", ms)
+          .then(() => true)
+          .catch(() => false);
+      const lowerLog = async () =>
+        ((await call("diagnostics")).controls.transitions?.recent || []).filter(
+          (t) => t.kind === "dialog-lower" || t.kind === "dialog-lift",
+        );
+      try {
+        const a = await open("A");
+        const b = await open("B");
+        const aDown = a.hwnd !== "0" && (await lowered(a.hwnd));
+        const aOpen = a.hwnd !== "0" && isWindow(a.hwnd);
+        // B, lifted, loses the front to the program (a real click).
+        if (!topmost(other.hwnd)) await setOtherTopmost(true);
+        const away = await clickAt(other.strip, other.hwnd);
+        const bDown = b.hwnd !== "0" && (await lowered(b.hwnd));
+        const programInFront = foreground() === String(other.hwnd);
+        await close("A");
+        await close("B");
+        await delay(600);
+        // C lifted, then the viewing ends under it.
+        const c = await open("C");
+        await call("stop");
+        await until(async () => !(await controls()).active, "", 5000).catch(
+          () => {},
+        );
+        const cDown = c.hwnd !== "0" && (await lowered(c.hwnd));
+        const log = await lowerLog();
+        await close("C");
+        step("D5. A then B, B to the program, C at the viewing's end", {
+          pass:
+            a.lifted &&
+            b.lifted &&
+            aDown &&
+            aOpen &&
+            away.sent &&
+            bDown &&
+            programInFront &&
+            c.lifted &&
+            cDown &&
+            (baseline ||
+              log.filter(
+                (t) => t.kind === "dialog-lower" && t.result === "lowered",
+              ).length >= 3),
+          a,
+          b,
+          c,
+          aDown,
+          aOpen,
+          away,
+          bDown,
+          programInFront,
+          cDown,
+          log,
+        });
+      } finally {
+        for (const tag of ["A", "B", "C"]) await close(tag).catch(() => {});
+      }
     }
     await call("stop");
     await until(async () => !(await controls()).active, "playback stopped");

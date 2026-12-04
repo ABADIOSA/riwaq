@@ -79,6 +79,17 @@ const setForeground = user32.func(
 const order = user32.func(
   "bool __stdcall SetWindowPos(void *h, intptr_t after, int x, int y, int w, int hgt, uint32 flags)",
 );
+// A window's class name: read from the window's own record, no message is
+// sent. "#32770" is the system dialog class (message boxes, task dialogs,
+// file choosers), the identity core/transition.mjs dialogPlan needs.
+const className = user32.func(
+  "int __stdcall GetClassNameW(void *h, void *name, int max)",
+);
+const classOf = (h) => {
+  const name = Buffer.alloc(128);
+  const n = className(h, name, 64);
+  return n > 0 ? name.toString("utf16le", 0, n * 2) : "";
+};
 const processOf = (h) => {
   const out = [0];
   threadOf(h, out);
@@ -100,10 +111,11 @@ export function handleOf(buffer) {
  * or hooked, and no message is sent to that window's thread.
  */
 export function foregroundWindow() {
+  const none = { handle: null, pid: 0, owner: null, topmost: false };
   const handle = foreground();
-  if (!handle) return { handle: null, pid: 0, owner: null, topmost: false };
+  if (!handle) return { ...none, dialog: false };
   const value = BigInt(handle);
-  if (!value) return { handle: null, pid: 0, owner: null, topmost: false };
+  if (!value) return { ...none, dialog: false };
   const owner = getWindow(handle, 4); // GW_OWNER
   return {
     handle: value,
@@ -111,13 +123,28 @@ export function foregroundWindow() {
     owner: owner ? BigInt(owner) || null : null,
     // WS_EX_TOPMOST
     topmost: !!(getStyle(handle, -20) & 0x00000008),
+    // A system dialog (core/transition.mjs dialogPlan), by class only.
+    dialog: classOf(handle) === "#32770",
   };
+}
+
+/**
+ * One of Riwaq's own windows that main lifted (core/transition.mjs
+ * dialogPlan): whether it still exists as a window of this process, and
+ * whether Windows has it in the topmost band now. Only read.
+ */
+export function dialogState(handle) {
+  if (!handle || !isWindow(handle) || processOf(handle) !== process.pid)
+    return { exists: false, topmost: false };
+  return { exists: true, topmost: !!(getStyle(handle, -20) & 0x00000008) };
 }
 
 /**
  * Lifts one of Riwaq's own windows (a dialog holding the foreground) into
  * the topmost band, or returns it to the normal band, without activating
- * it or moving its owner (core/transition.mjs dialogLift). Back in the
+ * it or moving its owner (core/transition.mjs dialogPlan). The answer says
+ * only that Windows accepted the request: main reads the band back
+ * (dialogState) before it forgets a lowered window. Back in the
  * normal band it lies directly below `below` (the window in front) when
  * that window is not topmost itself, so it never covers the program in
  * front. Posted (SWP_ASYNCWINDOWPOS): a dialog's thread is never waited on.

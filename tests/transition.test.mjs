@@ -13,7 +13,7 @@ import {
   TRANSITION_LIMIT,
   TransitionLog,
   cleanInputReport,
-  dialogLift,
+  dialogPlan,
   mpvMayActivate,
   runPlacement,
 } from "../core/transition.mjs";
@@ -199,50 +199,144 @@ test("mpvMayActivate: MPV's window may take the foreground only from Riwaq's own
   assert.equal(mpvMayActivate("none", "main"), false);
 });
 
-test("dialogLift: Riwaq's own dialog is above MPV's on-top window exactly while it holds the foreground and that window covers the screen", () => {
+test("dialogPlan: a verified dialog of Riwaq's is above MPV's on-top window exactly while it holds the foreground and that window covers the screen", () => {
   const d = 10n;
-  // Lifted when it holds the front over a covering MPV window.
-  assert.deepEqual(
-    dialogLift({ covered: true, front: "riwaq", foreground: d }),
-    { lift: d, lower: null, hold: d },
-  );
+  const main = 1n;
+  const base = {
+    covered: true,
+    front: "riwaq",
+    foreground: d,
+    dialog: true,
+    owner: main,
+    main,
+    hud: 7n,
+  };
+  const up = (handle) => ({ handle, exists: true, topmost: true });
+  // Lifted when it holds the front over a covering MPV window, owned by
+  // the main window or by none (the page-recovery question).
+  assert.deepEqual(dialogPlan(base), {
+    hold: d,
+    lift: d,
+    lower: [],
+    forget: [],
+  });
+  assert.equal(dialogPlan({ ...base, owner: null }).lift, d);
   // Not newly while it stays lifted, but still held in the band (MPV's
   // window returns to the top of the band whenever MPV configures it).
-  assert.deepEqual(
-    dialogLift({ covered: true, front: "riwaq", foreground: d, lifted: d }),
-    { lift: null, lower: null, hold: d },
-  );
+  assert.deepEqual(dialogPlan({ ...base, lifted: [up(d)] }), {
+    hold: d,
+    lift: null,
+    lower: [],
+    forget: [],
+  });
   // Lowered once it leaves the front, the cover ends, or Riwaq quits.
   for (const over of [
-    { front: "mpv", foreground: 2n },
-    { front: "hud", foreground: 3n },
-    { front: "other", foreground: 4n },
-    { front: "main", foreground: 5n },
-    { front: "none", foreground: null },
-    { front: "riwaq", foreground: d, covered: false },
-    { front: "riwaq", foreground: d, closing: true },
+    { front: "mpv", foreground: 2n, dialog: false },
+    { front: "hud", foreground: 3n, dialog: false },
+    { front: "other", foreground: 4n, dialog: false },
+    { front: "main", foreground: 5n, dialog: false },
+    { front: "none", foreground: null, dialog: false },
+    { covered: false },
+    { closing: true },
   ])
     assert.deepEqual(
-      dialogLift({ covered: true, lifted: d, ...over }),
-      { lift: null, lower: d, hold: null },
+      dialogPlan({ ...base, lifted: [up(d)], ...over }),
+      { hold: null, lift: null, lower: [d], forget: [] },
       JSON.stringify(over, (k, v) => (typeof v === "bigint" ? `${v}` : v)),
     );
-  // Another dialog in front: the old one goes back, the new one goes up.
-  assert.deepEqual(
-    dialogLift({ covered: true, front: "riwaq", foreground: 11n, lifted: d }),
-    { lift: 11n, lower: d, hold: 11n },
-  );
   // Never without a covering MPV window, never another program's window,
-  // never a window the HUD owns (already above the HUD).
+  // never a window the HUD owns (already above the HUD), never a window of
+  // Riwaq's process that is not a verified system dialog or is owned by
+  // another of its windows, never one topmost by itself.
   for (const over of [
     { covered: false },
     { front: "other" },
     { front: "main" },
-    { owner: 7n, hud: 7n },
+    { owner: 7n },
+    { dialog: false },
+    { owner: 99n },
+    { topmost: true },
   ])
     assert.deepEqual(
-      dialogLift({ covered: true, front: "riwaq", foreground: d, ...over }),
-      { lift: null, lower: null, hold: null },
+      dialogPlan({ ...base, ...over }),
+      { hold: null, lift: null, lower: [], forget: [] },
+      JSON.stringify(over, (k, v) => (typeof v === "bigint" ? `${v}` : v)),
+    );
+});
+
+test("dialogPlan: each lifted dialog is kept until Windows shows it lowered or gone, and A then B never forgets A", () => {
+  const a = 10n;
+  const b = 11n;
+  const base = {
+    covered: true,
+    front: "riwaq",
+    dialog: true,
+    owner: 1n,
+    main: 1n,
+  };
+  // A lifted; then B takes the front with A still open: B goes up, A is
+  // asked down and stays tracked.
+  let plan = dialogPlan({
+    ...base,
+    foreground: b,
+    lifted: [{ handle: a, exists: true, topmost: true }],
+  });
+  assert.deepEqual(plan, { hold: b, lift: b, lower: [a], forget: [] });
+  // The posted lowering has not taken effect yet: asked again, never
+  // forgotten on the strength of the request.
+  plan = dialogPlan({
+    ...base,
+    foreground: b,
+    lifted: [
+      { handle: a, exists: true, topmost: true },
+      { handle: b, exists: true, topmost: true },
+    ],
+  });
+  assert.deepEqual(plan.lower, [a]);
+  assert.deepEqual(plan.forget, []);
+  // Windows shows A lowered: forgotten. B closes (destroyed): forgotten as
+  // gone, nothing to lower; the viewer is back in MPV's window.
+  plan = dialogPlan({
+    ...base,
+    front: "mpv",
+    foreground: 2n,
+    dialog: false,
+    lifted: [
+      { handle: a, exists: true, topmost: false },
+      { handle: b, exists: false, topmost: false },
+    ],
+  });
+  assert.deepEqual(plan, {
+    hold: null,
+    lift: null,
+    lower: [],
+    forget: [
+      { handle: a, reason: "lowered" },
+      { handle: b, reason: "gone" },
+    ],
+  });
+  // A dialog that comes back to the front while still being lowered is
+  // held again, not lowered and not lifted anew.
+  plan = dialogPlan({
+    ...base,
+    foreground: a,
+    topmost: true,
+    lifted: [{ handle: a, exists: true, topmost: true }],
+  });
+  assert.deepEqual(plan, { hold: a, lift: null, lower: [], forget: [] });
+  // The viewing ends or Riwaq quits with both open: both asked down.
+  for (const over of [{ covered: false }, { closing: true }])
+    assert.deepEqual(
+      dialogPlan({
+        ...base,
+        foreground: b,
+        ...over,
+        lifted: [
+          { handle: a, exists: true, topmost: true },
+          { handle: b, exists: true, topmost: true },
+        ],
+      }).lower,
+      [a, b],
     );
 });
 

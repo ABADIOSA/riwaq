@@ -144,6 +144,7 @@ import {
   presentMpvWindow,
   activateMpvWindow,
   dialogTopmost,
+  dialogState,
   windowExists,
   showSystemCursor,
 } from "./video-host.mjs";
@@ -180,7 +181,7 @@ import {
 } from "../core/window-life.mjs";
 import {
   NativeInputCounts,
-  dialogLift,
+  dialogPlan,
   PlacementGate,
   TRACED_MESSAGES,
   TransitionLog,
@@ -1131,9 +1132,10 @@ function followFront() {
   player.keepShown();
   placeHud();
 }
-// One of Riwaq's own dialogs lifted above MPV's on-top window (its handle),
-// or null (core/transition.mjs dialogLift).
-let liftedDialog = null;
+// Riwaq's own dialogs it lifted above MPV's on-top window, by handle, until
+// Windows shows each lowered or gone (core/transition.mjs dialogPlan), with
+// how many lowering requests each has had.
+const liftedDialogs = new Map();
 /**
  * A dialog of Riwaq's own (the page-recovery question, a confirmation, a
  * file chooser) that holds the foreground while MPV's on-top window covers
@@ -1141,46 +1143,68 @@ let liftedDialog = null;
  * out of sight and out of reach (Codex's fifth review, P2). It is lifted
  * into the topmost band without activation exactly while that lasts, and
  * returned to the normal band, below the window in front, when it ends: the
- * dialog leaves the front, the viewing ends or leaves MPV's window, or
- * Riwaq quits. A window the HUD owns is already above the HUD and is never
- * touched; another program's window never is. Runs with each 400 ms follow,
- * at the end of a viewing and at quit; on Windows only.
+ * dialog leaves the front (to another of Riwaq's dialogs, to Riwaq's own
+ * windows or to another program), the viewing ends or leaves MPV's window,
+ * or Riwaq quits. Only a verified system dialog of Riwaq's (dialogPlan); a
+ * window the HUD owns is already above the HUD and is never touched;
+ * another program's window never is. Each lifted window is kept until
+ * Windows shows it lowered or gone (round 6: a posted SetWindowPos is a
+ * request). Runs with each 400 ms follow, while the main window closes and
+ * at quit; on Windows only.
  */
 function followDialog() {
   if (process.platform !== "win32") return;
   const native = separateCovers();
-  if (!native && !liftedDialog) return;
+  if (!native && !liftedDialogs.size) return;
   try {
     const fg = foregroundWindow();
     const front = hudFront(native);
-    const { lift, lower, hold } = dialogLift({
+    const plan = dialogPlan({
       covered: !!native,
       front,
       foreground: fg.handle,
+      dialog: fg.dialog,
       owner: fg.owner,
+      topmost: fg.topmost,
+      main:
+        window && !window.isDestroyed()
+          ? handleOf(window.getNativeWindowHandle())
+          : null,
       hud: hud && !hud.isDestroyed() ? hudHandle : null,
-      lifted: liftedDialog,
+      lifted: [...liftedDialogs.keys()].map((handle) => ({
+        handle,
+        ...dialogState(handle),
+      })),
       closing: hudClosing,
     });
-    if (lower) {
-      liftedDialog = null;
-      if (windowExists(lower))
-        dialogTopmost(
-          lower,
-          false,
-          fg.handle && fg.handle !== lower && !fg.topmost ? fg.handle : null,
-        );
-      transitions.add("dialog-lower", {
-        view: player?.startToken || 0,
-        front,
-      });
+    const view = player?.startToken || 0;
+    for (const { handle, reason } of plan.forget) {
+      const count = liftedDialogs.get(handle) || 0;
+      liftedDialogs.delete(handle);
+      transitions.add("dialog-lower", { view, front, result: reason, count });
     }
-    if (hold && dialogTopmost(hold, true) && lift) {
-      liftedDialog = hold;
-      transitions.add("dialog-lift", {
-        view: player?.startToken || 0,
-        front,
-      });
+    const below =
+      fg.handle && !fg.topmost && !liftedDialogs.has(fg.handle)
+        ? fg.handle
+        : null;
+    for (const handle of plan.lower) {
+      const count = (liftedDialogs.get(handle) || 0) + 1;
+      liftedDialogs.set(handle, count);
+      dialogTopmost(handle, false, below !== handle ? below : null);
+      // The first request is logged; Windows' answer is logged when read.
+      if (count === 1)
+        transitions.add("dialog-lower", {
+          view,
+          front,
+          result: "requested",
+          count,
+        });
+    }
+    if (plan.hold && dialogTopmost(plan.hold, true)) {
+      // Held again in front: a later lowering is logged afresh.
+      liftedDialogs.set(plan.hold, 0);
+      if (plan.lift)
+        transitions.add("dialog-lift", { view, front, result: "requested" });
     }
   } catch (error) {
     logError("hud", error);
