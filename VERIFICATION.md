@@ -1,5 +1,72 @@
 # Verification — Riwaq
 
+## 2026-12-04 — 0.58.0 Beta, independent Windows qualification round 6
+
+**NO-GO for release.** Native background starts still transferred
+foreground ownership from a disposable WinForms app to MPV, and also obscured a
+Riwaq test dialog that was already open. The source evidence records
+`activate:false` and an already visible MPV window.
+[Independent review in Arabic](docs/Riwaq-v0.58.0-Codex-Round6-Independent-Review-AR.md) ·
+[Remediation handoff in Arabic](docs/Riwaq-v0.58.0-Claude-Remediation-Round6-AR.md)
+
+- [PR #164](https://github.com/ABADIOSA/riwaq/pull/164), branch
+  `claude/inspiring-edison-cyfo7h`. Received head
+  `0ee5d9d46cde0d78f4f206ed594f529fc206eccf`, tree
+  `b7e273aec9fe688fec3cd321ccc66490a6691dbb`. Qualified source fix
+  `4c0a59462ec58b8931e143327d9c890bbbd0a2d1`, tree
+  `086aedff7f478cf4d242e9b8e241ad814a54672f`. Native fixtures and updated
+  privacy disclosure `90f2d7509df3bbc5aa1da04d6e7fb72b44b28698`, tree
+  `2e1453dcb34cf9e6414c261783b9121471982ab9`. The subsequent round 6 commit
+  contains this entry and the two linked reports. The evidence archive carries
+  the final remote identity.
+- Windows x64 26300.10075, Node 24.19.0, Electron 44.9.3, MPV 0.41.0,
+  Chromium 141.0.7390.37. The Windows baseline `7d18d6e` ran separately with
+  test-only instrumentation and reproduced an F8 click that hit the right
+  window and failed to reach the renderer or stop playback.
+- **F8 with a frozen separate HUD passed** three consecutive fresh runs in
+  playing, paused, and playing states. The first native Stop click reached a
+  new HUD generation and actually stopped playback each time. Media, source,
+  position, pause, speed, volume, mute, selected tracks and persisted HDR
+  preference were preserved. The localized fix retains an external subtitle's
+  bounded title and language when MPV reloads the selected track. A regression
+  test failed before the fix and passed afterward.
+- **HUD order gate failed.** The expanded WinEvent matrix reproduced foreground
+  theft in 12a, 12b, 12c, 12d and 12f. The isolated pinned MPV startup captured
+  Windows showing and activating MPV before a successful `idle-active` reply.
+  The identical packaged executable reproduced the issue in 12a and 12b.
+  An isolated `SW_SHOWNA` made an existing hidden MPV window visible without
+  changing foreground. R1/R2 and HUD recreation passed in the separate
+  layout and in the supplemental embedded run. The input guard withheld
+  clicks occluded by a non-fixture window in the main embedded matrix.
+- **Native maintenance checks.** Minimize/restore 11/11, main-renderer
+  recovery 8/8 plus one OS dialog event that Chromium did not emit, fresh
+  profile durability, Matroska chapter navigation, and deterministic smoke
+  16/16 passed. The production recovery prompt was exercised with an injected
+  event while the main renderer was genuinely busy. Actual F8 worked against
+  suspended MPV in both layouts. Windows reported no positive
+  `IsHungAppWindow` result for the suspended MPV.
+- **Unit, browser and dependency checks.** 1,562/1,568, 0 failures and six
+  documented skips, 14/14 Chromium suites, web output unchanged byte-for-byte
+  after the desktop fix, and Windows TorrServer/NTFS probes passed. Production
+  audit retained four high entries linked to inherited `ip@2.0.1`, with zero
+  critical entries. `ws@8.23.0` and `cross-spawn@7.1.2` were verified.
+- **Final local Windows packaging passed.** The unsigned portable checked
+  actual MPV decoding, DPAPI, fresh data, two paused compatibility restarts
+  and both offline wordmarks. Native F8 and the first Stop click also passed
+  in playing and paused states on the verified packaged application binary.
+  Both extracted package payloads contain the fixed runtime and match the
+  pinned MPV and font assets. Installer upgrade,
+  physical HDR output, Windows sleep/resume and lock/unlock remain
+  unverified in this environment.
+- **Prolonged background and initial input remain open.** Each of the five
+  sequential one-hour trials terminated before its first-click step. WinEvent
+  captured an unrequested restore before each clean process exit. Each active
+  trace recorded `sys-close`, `wm-close`, `window-close` and `before-quit`
+  and reached `will-quit`. The harness sent no close request in those
+  trials. The same outcome recurred in the matching `--no-trace` trial.
+  The close initiator remains unknown. The prior observed post-hour HUD
+  delivery failure remains unresolved.
+
 ## 2026-12-03 — 0.58.0 Beta, remediation round 5 after Codex's fifth review (Claude): transitions, quiet MPV starts, Riwaq's dialogs over MPV; Linux, real Electron on Linux and Chromium green; Windows gates not run (GO for independent review only, NO-GO for release)
 
 [PR #164](https://github.com/ABADIOSA/riwaq/pull/164), `claude/inspiring-edison-cyfo7h`, built on `8f484370423b6247aee715db11b4e0bad07cc9d5` (tree `c821bc048c128518243d8270ded1bc9b761943ca`), which matched the brief. Codex's fixtures `caef540` and the qualified runtime `7d18d6e` are ancestors. The last behavioural commit is `0d2c837f4a79062c4da61503c97e7c7a89fd88ce` (tree `d9f25338cf1f521f3228839a19d0fb463f7ae97c`). The final implementation commit is `c02a94ff76ec1101126de260e6e70e229b971f89` (tree `c47de5ec0c89a34b5f914bc5548043ee4b9fb839`): privacy 1.5. The commit above it adds only documentation:
