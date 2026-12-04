@@ -141,14 +141,23 @@ export async function addonServer(video) {
   return { server, base };
 }
 
-/** Riwaq from this checkout (built first) with a new profile folder. */
-export async function launchRiwaq(playwright, dataDir) {
-  const env = { ...process.env, RIWAQ_DATA_DIR: dataDir };
+/**
+ * Riwaq from this checkout (built first) with a new profile folder, or,
+ * with RIWAQ_PACKAGED_EXE naming a packaged Riwaq.exe (an unpacked build,
+ * never the owner's installed copy), that packaged runtime. `extraEnv`
+ * reaches the app only (native acceptance switches such as
+ * RIWAQ_PRESENT_DELAY_MS).
+ */
+export async function launchRiwaq(playwright, dataDir, extraEnv = {}) {
+  const env = { ...process.env, ...extraEnv, RIWAQ_DATA_DIR: dataDir };
   delete env.RIWAQ_SMOKE;
   delete env.ELECTRON_RUN_AS_NODE;
+  const packaged = process.env.RIWAQ_PACKAGED_EXE;
   const app = await playwright._electron.launch({
-    executablePath: resolve("node_modules/electron/dist/electron.exe"),
-    args: ["."],
+    executablePath: packaged
+      ? resolve(packaged)
+      : resolve("node_modules/electron/dist/electron.exe"),
+    args: packaged ? [] : ["."],
     cwd: process.cwd(),
     env,
     timeout: 20000,

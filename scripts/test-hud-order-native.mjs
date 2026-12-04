@@ -24,6 +24,19 @@
 // the click (core/transition.mjs dialogLift); D4 opens a question first and
 // starts a separate viewing under it.
 //
+// Round 6 (core/transition.mjs presentAction, electron/player.mjs
+// presentAtStart): MPV's window starts minimised and Riwaq presents it.
+// `mpv-shown` now says how: shown (restored without activation), activated
+// (brought forward from Riwaq in front), refused (Windows said no),
+// unconfirmed, missing, pending or gone. Rows 12a-12f fail on any
+// `activated`; 12g needs one. With HUD_ORDER_PRESENT_DELAY_MS (for example
+// 1500) the app holds MPV's minimised window that long before presenting it
+// (RIWAQ_PRESENT_DELAY_MS, native runs only) and 12f switches to the
+// program inside that interval, after the new MPV's window exists and
+// before Riwaq's presentation: the gap round 5 left to MPV. Run once
+// without and once with it. RIWAQ_PACKAGED_EXE runs a packaged Riwaq.exe
+// (an unpacked build, never an installed copy).
+//
 // Real Electron, the real HUD window, bundled MPV, a local synthetic source
 // and an independent WinForms program in its own process, overlapping the
 // picture (topmost over MPV's own on-top window in the separate layout, as
@@ -37,6 +50,8 @@
 // Build first (npm run build). Needs Playwright.
 //   node scripts/test-hud-order-native.mjs
 //   HUD_ORDER_ONLY=separate node scripts/test-hud-order-native.mjs
+//   HUD_ORDER_PRESENT_DELAY_MS=1500 node scripts/test-hud-order-native.mjs
+//   RIWAQ_PACKAGED_EXE=release\win-unpacked\Riwaq.exe node scripts/test-hud-order-native.mjs
 // A before run (cefea4d): run this script with the working directory in a
 // built checkout of that revision; it launches Riwaq from the working
 // directory, and pass --baseline for its missing round-4 diagnostics.
@@ -81,6 +96,10 @@ const output = resolve(".cache/hud-order-native");
 mkdirSync(output, { recursive: true });
 const only = process.env.HUD_ORDER_ONLY;
 const baseline = process.argv.includes("--baseline");
+const presentDelay = Math.min(
+  Math.max(Number(process.env.HUD_ORDER_PRESENT_DELAY_MS) || 0, 0),
+  5000,
+);
 const playwright = loadPlaywright();
 const fixture = await addonServer(mediaFixture(join(output, "media")));
 const results = [];
@@ -133,6 +152,7 @@ async function mode(separate) {
   const { app, main, call } = await launchRiwaq(
     playwright,
     join(output, `profile-${label}-${Date.now()}`),
+    presentDelay ? { RIWAQ_PRESENT_DELAY_MS: String(presentDelay) } : {},
   );
   let other;
   try {
@@ -884,6 +904,9 @@ async function mode(separate) {
           (s) => s.kind === "start" && s.activate === false,
         ),
         quietShowAbandoned: starts.some((s) => s.result === "gone"),
+        activated: starts.filter(
+          (s) => s.kind === "mpv-shown" && s.result === "activated",
+        ).length,
         firstPidRetired: !!firstPid && !mpvPids(electronPid).includes(firstPid),
       };
       step(name, {
@@ -895,6 +918,7 @@ async function mode(separate) {
           !!viewing &&
           (!to || (!state.visible && !state.covered)) &&
           foreignClick.pass &&
+          rapidReplaced.activated === 0 &&
           (!rapid ||
             (rapidReplaced.cancelled &&
               rapidReplaced.firstPidRetired &&
@@ -940,11 +964,15 @@ async function mode(separate) {
       let settledAt;
       let viewing;
       let activation;
+      // With a presentation delay: the new MPV and its window, minimised,
+      // when the switch was made, and whether it still was right after.
+      let held = null;
       try {
         // Start just before the actual native click. Cursor travel and the
         // click helper's pre-hit delay would otherwise consume the race.
         activation = await clickAt(other.strip, other.hwnd, {
           beforeHit: async () => {
+            const known = new Set(mpvPids(electronPid));
             askedAt = windowTick();
             askedFront = who(foreground());
             asked = call("play", request)
@@ -952,9 +980,25 @@ async function mode(separate) {
               .finally(() => {
                 settledAt = windowTick();
               });
-            await delay(20);
+            if (!presentDelay) {
+              await delay(20);
+              return;
+            }
+            // Round 6: switch after the spawn, while MPV's own window
+            // exists and is still minimised, before Riwaq presents it.
+            held = await until(
+              () => {
+                const pid = mpvPids(electronPid).find((p) => !known.has(p));
+                const h = pid && mpvTopWindow(pid);
+                return h && h !== "0" && isIconic(h) && { pid, window: h };
+              },
+              "",
+              15000,
+            ).catch(() => null);
+            if (held) held.atTick = windowTick();
           },
         });
+        if (held) held.minimisedAfterClick = isIconic(held.window);
         viewing = await waitForViewing(request, true, previous, await asked);
         await delay(2500);
       } finally {
@@ -979,10 +1023,17 @@ async function mode(separate) {
       const seen = observe(w, other, other.press);
       const foreignClick = await clickIndependent(seen);
       const state = await controls();
+      const starts = await startSteps(previous.viewing);
+      const shown = starts.filter((s) => s.kind === "mpv-shown");
       step("12f. leaving for another program while a start is under way", {
         pass:
           traceComplete(trace) &&
           activation.sent &&
+          (baseline ||
+            (shown.length > 0 &&
+              shown.every((s) => s.result !== "activated"))) &&
+          (!presentDelay ||
+            (!!held && held.minimisedAfterClick && !!switchEvent)) &&
           (askedFront === "riwaq" || askedFront === "mpv") &&
           !!switchEvent &&
           atOrAfter(settledAt, switchEvent.windowsTick) &&
@@ -1000,9 +1051,15 @@ async function mode(separate) {
         settledAt,
         switchEvent,
         activation,
+        presentDelay,
+        held: held && {
+          pid: held.pid,
+          atTick: held.atTick,
+          minimisedAfterClick: held.minimisedAfterClick,
+        },
         viewing,
         foreignClick,
-        starts: await startSteps(previous.viewing),
+        starts,
         controls: state,
       });
       if (viewing)
@@ -1027,17 +1084,22 @@ async function mode(separate) {
       }
       w = await handles();
       const state = await controls();
+      const starts = await startSteps(previous.viewing);
       step("12g. a start asked from Riwaq's own window", {
         pass:
           traceComplete(trace) &&
           !!viewing &&
+          (baseline ||
+            starts.some(
+              (s) => s.kind === "mpv-shown" && s.result === "activated",
+            )) &&
           [...trace.samples, ...trace.events].every(
             (s) => s.who === "riwaq" || s.who === "mpv",
           ) &&
           (state.front === "hud" || state.front === "mpv"),
         ...trace,
         viewing,
-        starts: await startSteps(previous.viewing),
+        starts,
         controls: state,
       });
       if (viewing) await returnAndClick("12g: the first HUD click");
