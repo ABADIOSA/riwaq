@@ -813,7 +813,12 @@ export class Player {
     const loaded = (this.rawTracks || []).find(
       (t) => t.type === "sub" && t["external-filename"] === url,
     );
-    this.externalSubs.set(url, { key });
+    const track = {
+      key,
+      label: String(label || "").slice(0, 120),
+      lang: String(lang || "").slice(0, 12),
+    };
+    this.externalSubs.set(url, track);
     if (loaded) {
       this.send([
         "set_property",
@@ -827,8 +832,8 @@ export class Player {
       "sub-add",
       url,
       secondary ? "auto" : "select",
-      String(label || "").slice(0, 120),
-      String(lang || "").slice(0, 12),
+      track.label,
+      track.lang,
     ]);
   }
   /**
@@ -1230,7 +1235,7 @@ export class Player {
     for (const command of select) this.send(command);
     for (const { file, secondary } of reload)
       this.addSubtitle(file, {
-        key: pending.subs.get(file)?.key,
+        ...pending.subs.get(file),
         secondary,
       });
   }

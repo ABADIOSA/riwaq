@@ -229,7 +229,11 @@ const NEW_FILE_TRACKS = TRACKS.filter((t) => !t.external).map((t) => ({
  * addon subtitle, a French second line and a 0.3 s subtitle delay. */
 async function pausedViewing(h) {
   await h.player.start(h.args);
-  h.player.addSubtitle("https://subs.example/a.srt", { key: "sub-key-1" });
+  h.player.addSubtitle("https://subs.example/a.srt", {
+    key: "sub-key-1",
+    label: "عربي",
+    lang: "ara",
+  });
   h.say(0, "time-pos", 600);
   h.say(0, "pause", true);
   h.say(0, "speed", 1.5);
@@ -275,7 +279,7 @@ test("a restart of a paused viewing opens paused, at the same speed, volume, mut
   await h.player.stop();
 });
 
-test("a restart selects the same audio and subtitles again, and reloads the addon subtitle under its key", async () => {
+test("a restart selects the same tracks and reloads the addon subtitle with its key, title, and language", async () => {
   const h = harness();
   await pausedViewing(h);
   await h.player.restartSame();
@@ -293,7 +297,7 @@ test("a restart selects the same audio and subtitles again, and reloads the addo
   );
   assert.deepEqual(
     after.find((c) => c[0] === "sub-add"),
-    ["sub-add", "https://subs.example/a.srt", "select", "", ""],
+    ["sub-add", "https://subs.example/a.srt", "select", "عربي", "ara"],
   );
   assert.equal(
     h.player.externalSubs.get("https://subs.example/a.srt")?.key,
