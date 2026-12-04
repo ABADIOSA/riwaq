@@ -48,6 +48,16 @@ export const EXIT_MARKS = Object.freeze([
   "resume",
   "lock",
   "unlock",
+  // Round 6: what asked for a restore, so a restore nobody asked of the
+  // harness can be told apart. WM_SYSCOMMAND SC_RESTORE reached the main
+  // window (the taskbar, the title bar, Alt+Tab, or another program posting
+  // it), seen with the trace's message hook; another launch of Riwaq asked
+  // this one to show itself; Riwaq showed itself (after a sign-in or a
+  // Spotify link in the browser). A `restore` with none of these came by
+  // another path (ShowWindow from outside, for one). None names a sender.
+  "sys-restore",
+  "second-instance",
+  "own-show",
 ]);
 const REASON = new Set(EXIT_REASONS);
 const MARK = new Set(EXIT_MARKS);

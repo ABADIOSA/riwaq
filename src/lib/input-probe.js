@@ -11,6 +11,10 @@ const counts = { down: 0, up: 0, click: 0, key: 0 };
 let lastDown = 0;
 let frameAsked = 0;
 let frameSeen = 0;
+// Round 6: the report's own number on this page, so a reader can tell a
+// newer report that still shows no press (the press never reached the
+// page) from no newer report yet (the heartbeat is late).
+let sequence = 0;
 let installed = false;
 
 export function installInputProbe(target = window) {
@@ -45,8 +49,10 @@ export function inputReport(doc = document, raf = requestAnimationFrame) {
   } catch {
     /* No frames here (a test page). */
   }
+  sequence += 1;
   return {
     ...counts,
+    seq: sequence,
     lastDownMs: lastDown ? Date.now() - lastDown : null,
     visible: doc?.visibilityState === "visible",
     focused: !!doc?.hasFocus?.(),

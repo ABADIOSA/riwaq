@@ -203,6 +203,8 @@ if (process.env.RIWAQ_DATA_DIR)
 app.setName("Riwaq");
 if (!app.requestSingleInstanceLock()) app.exit(0);
 app.on("second-instance", () => {
+  // Defined below; the event only fires once the app is running.
+  exitMark("second-instance");
   if (window?.isMinimized()) window.restore();
   window?.show();
   window?.focus();
@@ -782,6 +784,7 @@ const inputTrace =
   process.platform === "win32" && process.env.RIWAQ_INPUT_TRACE === "1";
 const nativeInput = new NativeInputCounts();
 let hudInput = null;
+let hudInputAt = 0;
 function startExitTrace() {
   if (!exitTraceOn || exitTrace) return;
   try {
@@ -952,6 +955,7 @@ function ensureHud() {
   // Only the current HUD's events count (see above).
   const current = () => hud === own && !own.isDestroyed();
   hudInput = null;
+  hudInputAt = 0;
   nativeInput.reset();
   transitions.add("hud-created", {
     hud: hudGeneration,
@@ -1635,6 +1639,7 @@ async function beginLogin() {
       res.end(resultPage("تم تسجيل الدخول. ارجع إلى رِواق."));
       cancelLogin();
       broadcast();
+      exitMark("own-show");
       window?.show();
       window?.focus();
       try {
@@ -1723,6 +1728,7 @@ async function beginSpotifyLink(clientId) {
       page(res, 200, "تم ربط Spotify. ارجع إلى رِواق.");
       emit("notice", "تم ربط Spotify");
       broadcast();
+      exitMark("own-show");
       window?.show();
       window?.focus();
     } catch (error) {
@@ -1993,11 +1999,16 @@ function controlsState() {
     separateWindow: state.separate ? separateHudRect(native) : null,
     // The viewing's start number (a restart counts) and the layered input
     // record (round 5): what the HUD page received (`dom`, counts and
-    // flags from its heartbeat) and, only with RIWAQ_INPUT_TRACE=1, the
-    // Win32 messages its window received (`native`).
+    // flags from its heartbeat, with the report's own number `seq` and how
+    // long ago main received it, `ageMs`, round 6) and, only with
+    // RIWAQ_INPUT_TRACE=1, the Win32 messages its window received
+    // (`native`).
     viewing: player?.startToken || 0,
     input: {
-      dom: hudInput,
+      dom: hudInput && {
+        ...hudInput,
+        ageMs: hudInputAt ? Math.max(0, Date.now() - hudInputAt) : null,
+      },
       native: inputTrace ? nativeInput.snapshot() : null,
       trace: inputTrace,
     },
@@ -2999,7 +3010,12 @@ const methods = {
     hudHealth.report(player?.state, a);
     hudIdle = a?.idle === true;
     // Counts and flags only (core/transition.mjs cleanInputReport).
-    if (a?.input) hudInput = cleanInputReport(a.input);
+    if (a?.input) {
+      hudInput = cleanInputReport(a.input);
+      // When main received it (round 6): with `seq`, whether a report is
+      // newer than one read before, and how old the last one is.
+      hudInputAt = Date.now();
+    }
     placeHud();
     cursorCheck();
     return true;
@@ -4234,14 +4250,16 @@ app
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       // With the exit trace on (native runs only), how Win32 asked the
       // window to close: SC_CLOSE (title bar, Alt+F4, the taskbar) or a
-      // bare WM_CLOSE. Electron runs a hook's script inside the window
+      // bare WM_CLOSE; and whether a restore came as SC_RESTORE. Electron runs a hook's script inside the window
       // procedure, which is why this is off by default.
       if (exitTraceOn && process.platform === "win32") {
         window.hookWindowMessage(0x0010, () => exitNote("wm-close"));
         window.hookWindowMessage(0x0112, (wParam) => {
           try {
-            if ((wParam.readUInt32LE(0) & 0xfff0) === 0xf060)
-              exitNote("sys-close");
+            const command = wParam.readUInt32LE(0) & 0xfff0;
+            if (command === 0xf060) exitNote("sys-close");
+            // SC_RESTORE: which path restored the window (no sender).
+            if (command === 0xf120) exitMark("sys-restore");
           } catch {
             /* A diagnostic never stops the window. */
           }

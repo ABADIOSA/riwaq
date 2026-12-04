@@ -398,6 +398,7 @@ test("cleanInputReport and NativeInputCounts keep counts and flags only", () => 
       up: 0,
       click: 2,
       key: 0,
+      seq: 0,
       lastDownMs: 120,
       visible: true,
       focused: false,
@@ -463,7 +464,10 @@ test("the HUD page's input probe counts presses, clicks and keys, and asks for o
   assert.equal(second.visible, false);
   // Once it runs, the next report says so.
   for (const fn of frames) fn();
-  assert.equal(inputReport(doc, () => {}).frame, true);
+  const third = inputReport(doc, () => {});
+  assert.equal(third.frame, true);
+  // Each report carries its own number on the page (round 6).
+  assert.deepEqual([first.seq, second.seq, third.seq], [1, 2, 3]);
   assert.deepEqual(
     Object.keys(cleanInputReport(second)).sort(),
     Object.keys(second).sort(),

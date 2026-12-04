@@ -317,8 +317,9 @@ const age = (n) =>
  * What the HUD page reports of its own input with its heartbeat (src/lib/
  * input-probe.js): counts of pointer presses, releases, clicks and keys the
  * page received, how long ago the last press was, whether its document is
- * visible and focused, and whether its last frame callback ran. Counts and
- * flags only: no positions, targets or keys.
+ * visible and focused, whether its last frame callback ran, and the
+ * report's own number on that page (`seq`, round 6). Counts and flags
+ * only: no positions, targets or keys.
  */
 export function cleanInputReport(report) {
   if (!report || typeof report !== "object") return null;
@@ -327,6 +328,8 @@ export function cleanInputReport(report) {
     up: count(report.up),
     click: count(report.click),
     key: count(report.key),
+    // The report's number on its page (round 6): freshness, not input.
+    seq: count(report.seq),
     lastDownMs: age(report.lastDownMs),
     visible: report.visible === true,
     focused: report.focused === true,

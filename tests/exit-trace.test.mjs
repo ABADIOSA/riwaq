@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   EXIT_REASONS,
   ExitTrace,
@@ -112,4 +113,39 @@ test("main writes the exit trace only when RIWAQ_EXIT_TRACE=1, and every quit pa
   );
   // Nothing about closing changes: the trace only records.
   assert.match(main, /app\.on\("window-all-closed", \(\) => app\.quit\(\)\);/);
+});
+
+test("ExitTrace (round 6): the paths that asked for a restore are marked, only inside the trace's own hook or at Riwaq's own show", () => {
+  let now = Date.parse("2026-12-04T03:00:00.000Z");
+  const saved = [];
+  const run = new ExitTrace({ now: () => now, save: (t) => saved.push(t) });
+  run.begin(null);
+  for (const kind of ["sys-restore", "second-instance", "own-show"]) {
+    now += 1000;
+    run.mark(kind);
+  }
+  run.mark("sys-restore");
+  const back = cleanExitRecord(JSON.parse(saved.at(-1)));
+  assert.equal(back.marks["sys-restore"].count, 2);
+  assert.equal(back.marks["second-instance"].count, 1);
+  assert.equal(back.marks["own-show"].at, "2026-12-04T03:00:03.000Z");
+  const main = readFileSync(
+    fileURLToPath(new URL("../electron/main.mjs", import.meta.url)),
+    "utf8",
+  );
+  // SC_RESTORE is read inside the trace's WM_SYSCOMMAND hook, which exists
+  // only with RIWAQ_EXIT_TRACE=1.
+  const hooks = main.slice(main.indexOf("if (exitTraceOn && process.platform"));
+  assert.match(
+    hooks.slice(0, 900),
+    /if \(command === 0xf120\) exitMark\("sys-restore"\);/,
+  );
+  assert.match(
+    main,
+    /app\.on\("second-instance", \(\) => \{[\s\S]{0,120}exitMark\("second-instance"\);/,
+  );
+  assert.equal(
+    main.match(/exitMark\("own-show"\);\n\s+window\?\.show\(\);/g)?.length,
+    2,
+  );
 });

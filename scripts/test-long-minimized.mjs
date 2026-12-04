@@ -36,6 +36,13 @@
 //   run's own record of which quit path ran (core/exit-trace.mjs), read from
 //   its data folder after the process ended. No input is monitored outside
 //   Riwaq's own windows.
+// - Round 6: the page layer says `verdict` (seen, missing, unreported) from
+//   the HUD report's own number (`seq`) and its age at main (`ageMs`), so a
+//   late heartbeat is no longer read as a missing press. `classification`
+//   names `restorePaths`: the exit trace's restore marks (`restore`, and
+//   what asked for it: `sys-restore` for WM_SYSCOMMAND SC_RESTORE,
+//   `second-instance`, `own-show`), so a restore with none of the three
+//   asking marks came by another path (ShowWindow from outside, for one).
 // It never sleeps, locks or wakes the machine: on an isolated Windows
 // machine an operator may do that during the spell (see the handoff), and
 // the result shows the gap and Riwaq's suspend/resume/lock/unlock counts.
@@ -307,8 +314,11 @@ async function firstInput(windows) {
     (await until(actionObserved, "the first click acted", 10000).catch(
       () => false,
     ));
-  // The page reports with its heartbeat (about once a second). A report
-  // with no increase has no sequence or timestamp that proves freshness.
+  // The page reports with its heartbeat (about once a second). Since round
+  // 6 each report carries its own number on the page (`seq`) and main says
+  // how long ago it arrived (`ageMs`), so a report with no increase can be
+  // told apart: newer than the one before the click (the press never
+  // reached the page) or not (the heartbeat is late, nothing is proven).
   let inputAfter = null;
   const sameHud = () =>
     inputBefore &&
@@ -341,6 +351,13 @@ async function firstInput(windows) {
       ).catch(() => false);
   }
   const input = inputAfter?.input;
+  const seqBefore = inputBefore?.input?.dom?.seq;
+  const seqAfter = input?.dom?.seq;
+  const fresh =
+    sameHud() && Number.isFinite(seqBefore) && Number.isFinite(seqAfter)
+      ? seqAfter > seqBefore
+      : null;
+  const pageSaw = ["down", "up", "click"].some((key) => delta(key, "dom") > 0);
   const layers = paused
     ? {
         attempted: click.sent,
@@ -364,9 +381,15 @@ async function firstInput(windows) {
               down: delta("down", "dom"),
               up: delta("up", "dom"),
               click: delta("click", "dom"),
-              heartbeatSawInput:
-                ["down", "up", "click"].some((key) => delta(key, "dom") > 0) ||
-                null,
+              heartbeatSawInput: pageSaw || null,
+              // seen: a report counted the press; missing: a newer report
+              // than the one before the click did not; unreported: no newer
+              // report arrived, so the heartbeat was late (or the HUD
+              // changed) and the page's side is unknown.
+              verdict: pageSaw ? "seen" : fresh ? "missing" : "unreported",
+              fresh,
+              reports: fresh === null ? null : seqAfter - seqBefore,
+              ageMs: Number.isFinite(input.dom.ageMs) ? input.dom.ageMs : null,
               visible: input.dom.visible,
               focused: input.dom.focused,
               frame: input.dom.frame,
@@ -708,5 +731,17 @@ function classify() {
       ? result.exitTrace.reasons.map((r) => r.reason)
       : null,
     quitSeen: result.exitTrace?.started ? !!result.exitTrace.ended : null,
+    // Round 6: the paths Riwaq saw ask for a restore (core/exit-trace.mjs
+    // marks: SC_RESTORE through Win32, another launch of Riwaq, Riwaq's own
+    // show), each with its count and last time. The harness's own restore
+    // after the spell is SC_RESTORE too, so only marks before it say
+    // anything about an unexpected restore. No sender is named.
+    restorePaths: result.exitTrace?.started
+      ? Object.fromEntries(
+          ["restore", "sys-restore", "second-instance", "own-show"]
+            .filter((k) => result.exitTrace.marks[k])
+            .map((k) => [k, result.exitTrace.marks[k]]),
+        )
+      : null,
   };
 }
