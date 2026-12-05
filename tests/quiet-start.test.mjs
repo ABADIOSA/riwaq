@@ -39,6 +39,7 @@ function harness({
   firstShow = { visible: true, minimized: true },
   activation = "activated",
   restores = true,
+  presentDelayMs = 0,
 } = {}) {
   const steps = [];
   const children = [];
@@ -49,6 +50,7 @@ function harness({
     onState() {},
     onProgress() {},
     onEnded() {},
+    presentDelayMs,
     windowFront() {
       const value = fronts[Math.min(front, fronts.length - 1)];
       front += 1;
@@ -280,6 +282,52 @@ test("12f: the viewer leaves after the request: the front read at presentation k
       shown(h).map((w) => [w.result, w.activate, w.front]),
       [["shown", false, later]],
     );
+    await h.player.stop();
+  }
+});
+
+test("12f: a follow cannot present the pending window during the acceptance delay", async () => {
+  const h = harness({ fronts: ["main", "other"], presentDelayMs: 300 });
+  const starting = h.player.start(h.args);
+  try {
+    for (let i = 0; i < 20 && !h.steps.includes("idle?"); i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.ok(h.steps.includes("idle?"));
+    assert.equal(h.player.keepShown(), null);
+    assert.equal(h.win.get(4000).minimized, true);
+    assert.ok(!h.steps.includes("loadfile"));
+    await starting;
+    assert.deepEqual(
+      shown(h).map((w) => [w.result, w.activate, w.front]),
+      [["shown", false, "other"]],
+    );
+    assert.ok(h.steps.includes("present:4000:restore"));
+    assert.ok(h.steps.includes("loadfile"));
+  } finally {
+    await starting;
+    await h.player.stop();
+  }
+});
+
+test("the pending start does not activate again after a follow confirms presentation", async () => {
+  const h = harness({ fronts: ["main"], restores: false });
+  const starting = h.player.start(h.args);
+  try {
+    for (let i = 0; i < 20 && !h.steps.includes("present:4000:restore"); i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.ok(h.steps.includes("present:4000:restore"));
+    h.win.set(4000, { visible: true, minimized: false });
+    assert.equal(h.player.keepShown(), "activated");
+    await starting;
+    assert.equal(h.steps.filter((step) => step === "activate:4000").length, 1);
+    assert.deepEqual(
+      shown(h).map(({ result }) => result),
+      ["activated"],
+    );
+  } finally {
+    await starting;
     await h.player.stop();
   }
 });

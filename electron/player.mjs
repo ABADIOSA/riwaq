@@ -619,6 +619,7 @@ export class Player {
         intent: frontAtRequest,
         idle: false,
         done: false,
+        delayPending: this.presentDelayMs > 0,
         requests: 0,
         lastRequest: 0,
         began: Date.now(),
@@ -777,12 +778,13 @@ export class Player {
       return "gone";
     }
     p.idle = reply.ok && reply.data === true;
-    if (this.presentDelayMs) {
+    if (p.delayPending) {
       await new Promise((resolve) => setTimeout(resolve, this.presentDelayMs));
       if (!this.presentationLive(p, child)) {
         this.onWindow?.({ kind: "mpv-shown", result: "gone", ms: 0 });
         return "gone";
       }
+      p.delayPending = false;
     }
     let result = "waiting";
     for (let i = 0; i < QUIET_SHOW_TRIES && !p.done; i++) {
@@ -791,6 +793,8 @@ export class Player {
         this.onWindow?.({ kind: "mpv-shown", result: "gone", ms: 0 });
         return "gone";
       }
+      // A follow can finish presentation while this loop is waiting.
+      if (p.done) break;
       result = this.presentStep(p);
     }
     if (!p.done)
@@ -870,6 +874,7 @@ export class Player {
     if (
       !p ||
       p.done ||
+      p.delayPending ||
       !this.state.separate ||
       !this.presentWindow ||
       !this.presentationLive(p)
