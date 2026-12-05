@@ -21,7 +21,7 @@
 //                        after idle: the round 5 start (expected to steal)
 //   V1 default           Node's default STARTUPINFO, not minimised (expected
 //                        to steal: the round 4 start)
-//   V2 minimised-idle    --window-minimized, windowsHide, nothing presented
+//   V2 minimised-idle    --window-minimized, windowsHide, no media loaded
 //   V3 present-then-load minimised, presented (SW_SHOWNOACTIVATE) after the
 //                        idle answer, then the file loads (what Riwaq does)
 //   V4 load-then-present minimised, the file loads (its picture configured
@@ -40,8 +40,8 @@
 // V0, V1, V7 and V8 are evidence, not acceptance. V2-V6 must pass: no
 // foreground change to MPV except in V5, where it must happen; after
 // presentation the window is visible, not minimised, topmost, and covers
-// the primary screen; MPV configures its output (vo-configured,
-// video-out-params) and the position moves.
+// the primary screen; presented playback variants configure video output
+// (vo-configured, video-out-params) and advance position.
 //
 // Windows only, on an isolated desktop session (it moves the pointer and
 // clicks; never during the owner's own session). Bundled MPV
@@ -79,6 +79,7 @@ import {
   mediaFixture,
   mpvTopWindow,
   pidOf,
+  rootAt,
   topmost,
   until,
   windowRect,
@@ -102,11 +103,37 @@ const only = (process.env.MPV_ACTIVATION_ONLY || "")
   .filter(Boolean);
 
 const user32 = koffi.load("user32.dll");
+const kernel32 = koffi.load("kernel32.dll");
 const metrics = user32.func("int __stdcall GetSystemMetrics(int index)");
+const moduleOf = kernel32.func("void * __stdcall GetModuleHandleW(str16 name)");
+const symbolOf = kernel32.func(
+  "void * __stdcall GetProcAddress(void *module, str name)",
+);
+const windowClass = koffi.struct("RiwaqActivationWindowClass", {
+  style: "uint32",
+  procedure: "void *",
+  classExtra: "int",
+  windowExtra: "int",
+  instance: "void *",
+  icon: "void *",
+  cursor: "void *",
+  background: "void *",
+  menuName: "str16",
+  className: "str16",
+});
+const registerClass = user32.func("RegisterClassW", "uint16", [
+  koffi.pointer(windowClass),
+]);
+const unregisterClass = user32.func(
+  "bool __stdcall UnregisterClassW(str16 name, void *instance)",
+);
 const createWindow = user32.func(
   "void * __stdcall CreateWindowExW(uint32 ex, str16 cls, str16 name, uint32 style, int x, int y, int w, int h, void *parent, void *menu, void *inst, void *param)",
 );
 const destroyWindow = user32.func("bool __stdcall DestroyWindow(void *h)");
+const positionWindow = user32.func(
+  "bool __stdcall SetWindowPos(void *h, intptr_t after, int x, int y, int w, int hgt, uint32 flags)",
+);
 const screen = () => ({ width: metrics(0), height: metrics(1) });
 
 /** One JSON IPC connection to MPV: requests by id, nothing else kept. */
@@ -203,6 +230,7 @@ const VARIANTS = [
     windowsHide: true,
     front: "program",
     present: "none",
+    idleOnly: true,
   },
   {
     id: "V3",
@@ -270,6 +298,7 @@ const report = {
 
 let program;
 let standIn = null;
+let standInClass = null;
 const standInRect = { x: 560, y: 120, width: 420, height: 300 };
 try {
   program = await foreignApp({
@@ -281,23 +310,48 @@ try {
   });
   // A top-level window of this process: Riwaq's main window, as far as
   // Windows' foreground rules are concerned (activateMpvWindow is called
-  // from the process in front). WS_CAPTION | WS_VISIBLE.
+  // from the process in front). WindowFromPoint deliberately skips static
+  // text controls, so use a normal top-level window with DefWindowProcW.
+  const className = "RiwaqActivationFixture";
+  const instance = moduleOf(null);
+  const procedure = symbolOf(moduleOf("user32.dll"), "DefWindowProcW");
+  assert.ok(
+    instance && procedure,
+    "the stand-in window procedure was not found",
+  );
+  assert.ok(
+    registerClass({
+      style: 0,
+      procedure,
+      classExtra: 0,
+      windowExtra: 0,
+      instance,
+      icon: null,
+      cursor: null,
+      background: 6n, // COLOR_WINDOW + 1
+      menuName: null,
+      className,
+    }),
+    "the stand-in window class could not be registered",
+  );
+  standInClass = { className, instance };
   const handle = createWindow(
-    0,
-    "STATIC",
+    0x0080, // WS_EX_TOOLWINDOW
+    className,
     "Riwaq stand-in",
-    0x10c00000,
+    0x00cf0000, // WS_OVERLAPPEDWINDOW, initially hidden
     standInRect.x,
     standInRect.y,
     standInRect.width,
     standInRect.height,
     null,
     null,
-    null,
+    instance,
     null,
   );
   assert.ok(handle, "the stand-in window could not be made");
   standIn = { handle, hwnd: String(handle) };
+  assert.ok(pidOf(standIn.hwnd) === process.pid, "stand-in HWND ownership");
   for (const variant of VARIANTS) {
     if (only.length && !only.includes(variant.id)) continue;
     const result = await runVariant(variant);
@@ -309,10 +363,12 @@ try {
     await delay(800);
   }
 } catch (error) {
-  report.error = error.code || error.message;
+  report.error = error.message;
 } finally {
   program?.close();
   if (standIn) destroyWindow(standIn.handle);
+  if (standInClass)
+    unregisterClass(standInClass.className, standInClass.instance);
   writeFileSync(join(output, "result.json"), JSON.stringify(report, null, 2));
   console.log(join(output, "result.json"));
   const failed =
@@ -341,21 +397,69 @@ function roleOf(front) {
 }
 
 async function bringFront(target) {
+  // Unlike the WinForms process, Node does not otherwise pump Win32
+  // messages for the window it owns before startup tracing begins.
+  const stopPump =
+    target === "stand-in" ? watchWindowEvents(process.pid, () => {}) : null;
+  try {
+    return await activateFixture(target);
+  } finally {
+    stopPump?.();
+  }
+}
+
+async function activateFixture(target) {
+  const hwnd = target === "program" ? program.hwnd : standIn.hwnd;
+  const expectedPid = target === "program" ? program.child.pid : process.pid;
+  const checkOwner = () =>
+    assert.ok(pidOf(hwnd) === expectedPid, `${target}: HWND ownership changed`);
+  checkOwner();
+  const before = foreground();
+  if (target === "stand-in") {
+    standIn.setup = null;
+    // HWND_TOPMOST, with NOSIZE | NOMOVE | NOACTIVATE | SHOWWINDOW. Only
+    // expose our exact owned fixture. Foreground must come from the click.
+    assert.ok(positionWindow(standIn.handle, -1, 0, 0, 0, 0, 0x0053));
+  }
+  const rect = target === "stand-in" ? windowRect(hwnd) : null;
   const point =
     target === "program"
       ? program.strip
       : {
-          x: standInRect.x + Math.round(standInRect.width / 2),
-          y: standInRect.y + Math.round(standInRect.height / 2),
+          x: rect.x + Math.round(rect.width / 2),
+          y: rect.y + Math.round(rect.height / 2),
         };
-  const hwnd = target === "program" ? program.hwnd : standIn.hwnd;
-  const click = await clickAt(point, hwnd);
-  assert.ok(click.sent, `${target}: its click point was covered`);
+  if (target === "stand-in") {
+    await until(
+      () => {
+        const hit = rootAt(point);
+        const visible = isVisible(hwnd);
+        const onTop = topmost(hwnd);
+        standIn.setup = { visible, topmost: onTop, hit: who(hit) };
+        return visible && hit === hwnd;
+      },
+      "stand-in: its owned activation point is not hittable",
+      1500,
+    );
+    assert.ok(
+      foreground() === before,
+      "stand-in: foreground changed before its click",
+    );
+  }
+  const click = await clickAt(point, hwnd, { beforeHit: checkOwner });
+  assert.ok(click.sent, `${target}: its click point hit ${who(click.hit)}`);
   await until(
     () => who(foreground()) === target,
     `${target} did not take the foreground through a real click`,
     2500,
   );
+  return {
+    target,
+    before: who(before),
+    hit: who(click.hit),
+    after: who(foreground()),
+    ...(target === "stand-in" && { standInSetup: standIn.setup }),
+  };
 }
 
 async function runVariant(variant) {
@@ -369,6 +473,7 @@ async function runVariant(variant) {
       front: variant.front,
       leave: !!variant.leave,
       present: variant.present,
+      idleOnly: !!variant.idleOnly,
     },
     timeline: [],
     dropped: 0,
@@ -384,10 +489,12 @@ async function runVariant(variant) {
   let stopFront;
   let stopOwn;
   let sampler;
+  let phase = "initial-foreground";
   try {
-    await bringFront(variant.front);
+    out.initialActivation = await bringFront(variant.front);
     const intent = roleOf(who(foreground()));
     out.intent = intent;
+    phase = "startup";
     const pipe = `\\\\.\\pipe\\riwaq-activation-${randomUUID()}`;
     const args = playerArgs({
       pipe,
@@ -450,8 +557,9 @@ async function runVariant(variant) {
 
     if (variant.leave) {
       // Between the spawn and the presentation: scenario 12f's interval.
+      phase = "leave-before-presentation";
       out.leaveTick = windowTick();
-      await bringFront("program");
+      out.leaveActivation = await bringFront("program");
       out.atLeave = look();
     }
 
@@ -483,6 +591,7 @@ async function runVariant(variant) {
         after: look(),
       };
     };
+    phase = "presentation-and-playback";
     if (variant.present === "show-after-idle") {
       // Round 5: SW_SHOWNA of a window windowsHide kept hidden, if it still
       // is (MPV may already have shown it itself).
@@ -497,22 +606,26 @@ async function runVariant(variant) {
     } else if (variant.present === "before-load")
       out.presentation = await present();
 
-    const loaded = await ipc.request(["loadfile", media]);
-    out.load = { ok: loaded.error === "success", tick: windowTick() };
-    const picture = await until(
-      async () =>
-        (await ipc.get("vo-configured")) === true &&
-        ((await ipc.get("video-out-params"))?.w || 0) > 0,
-      "",
-      15000,
-    ).catch(() => false);
-    out.pictureConfigured = !!picture;
-    out.configuredWhileMinimised = picture ? look().minimized : null;
-    if (variant.present === "after-load") out.presentation = await present();
-    const p1 = Number(await ipc.get("time-pos"));
-    await delay(1200);
-    const p2 = Number(await ipc.get("time-pos"));
-    out.positionMoved = Number.isFinite(p1) && Number.isFinite(p2) && p2 > p1;
+    if (variant.idleOnly) {
+      await delay(1200);
+    } else {
+      const loaded = await ipc.request(["loadfile", media]);
+      out.load = { ok: loaded.error === "success", tick: windowTick() };
+      const picture = await until(
+        async () =>
+          (await ipc.get("vo-configured")) === true &&
+          ((await ipc.get("video-out-params"))?.w || 0) > 0,
+        "",
+        15000,
+      ).catch(() => false);
+      out.pictureConfigured = !!picture;
+      out.configuredWhileMinimised = picture ? look().minimized : null;
+      if (variant.present === "after-load") out.presentation = await present();
+      const p1 = Number(await ipc.get("time-pos"));
+      await delay(1200);
+      const p2 = Number(await ipc.get("time-pos"));
+      out.positionMoved = Number.isFinite(p1) && Number.isFinite(p2) && p2 > p1;
+    }
     const h = mpvTopWindow(child.pid);
     out.final = {
       ...look(),
@@ -522,7 +635,15 @@ async function runVariant(variant) {
     };
     await delay(600);
   } catch (error) {
-    out.error = error.code || error.message;
+    out.error = error.message;
+    out.errorPhase = phase;
+    out.failedTarget =
+      phase === "initial-foreground"
+        ? variant.front
+        : phase === "leave-before-presentation"
+          ? "program"
+          : null;
+    if (out.failedTarget === "stand-in") out.standInSetup = standIn.setup;
   } finally {
     clearInterval(sampler);
     stopOwn?.();
@@ -569,7 +690,13 @@ async function runVariant(variant) {
         out.final?.front === "mpv"
       : !tookFront && !lostProgram && !out.presentation?.activation,
     presented,
-    picture: out.pictureConfigured && out.positionMoved,
+    ...(!variant.idleOnly && {
+      picture:
+        out.load?.ok === true && out.pictureConfigured && out.positionMoved,
+    }),
+    ...(variant.present === "after-load" && {
+      pictureConfiguredWhileMinimised: out.configuredWhileMinimised === true,
+    }),
     leaveBeforePresentation: variant.leave
       ? out.atLeave?.minimized === true &&
         out.presentation?.frontAtPresentation === "other" &&

@@ -59,8 +59,11 @@
 // built checkout of that revision; it launches Riwaq from the working
 // directory, and pass --baseline for its missing round-4 diagnostics.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import koffi from "koffi";
 import {
   watchForegroundEvents,
   windowTick,
@@ -112,6 +115,101 @@ const save = () =>
     join(output, "result.json"),
     JSON.stringify({ when: new Date().toISOString(), results }, null, 2),
   );
+
+const run = promisify(execFile);
+const user32 = koffi.load("user32.dll");
+const getWindowText = user32.func(
+  "int __stdcall GetWindowTextW(void *hwnd, _Out_ void *text, int chars)",
+);
+const getAncestor = user32.func(
+  "void * __stdcall GetAncestor(void *hwnd, uint32 flags)",
+);
+
+// TaskDialogIndirect may draw a button without exposing a classic child
+// HWND. UI Automation reads the one exact button's bounds, without invoking it.
+const waitButtonBounds = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
+$root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]([long]$env:RIWAQ_PROBE_HWND))
+if ($root.Current.ProcessId -ne [int]$env:RIWAQ_PROBE_PID) { exit 1 }
+$name = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Wait')
+for ($i = 0; $i -lt 8; $i++) {
+  $items = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $name) | Where-Object {
+    $_.Current.Name -ceq 'Wait' -and $_.Current.ProcessId -eq [int]$env:RIWAQ_PROBE_PID -and
+    $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+    $_.Current.IsEnabled -and !$_.Current.IsOffscreen
+  })
+  if ($items.Count -eq 1) {
+    $r = $items[0].Current.BoundingRectangle
+    if (!$r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0) {
+      [pscustomobject]@{x=[int]$r.Left;y=[int]$r.Top;width=[int]$r.Width;height=[int]$r.Height} | ConvertTo-Json -Compress
+      exit 0
+    }
+  }
+  Start-Sleep -Milliseconds 120
+}
+exit 2`;
+
+const ownedDialog = (h, title, pid) =>
+  h !== "0" && isWindow(h) && pidOf(h) === pid && dialogWindow(title) === h;
+const centre = (r) => ({
+  x: r.x + Math.round(r.width / 2),
+  y: r.y + Math.round(r.height / 2),
+});
+
+async function findWaitButton(dialog, title, pid) {
+  if (!ownedDialog(dialog, title, pid)) return { error: "dialog changed" };
+  const child = dialogButton(dialog, 0);
+  if (
+    child !== "0" &&
+    pidOf(child) === pid &&
+    isVisible(child) &&
+    String(getAncestor(BigInt(child), 2)) === dialog
+  ) {
+    const text = Buffer.alloc(128);
+    const length = getWindowText(BigInt(child), text, 64);
+    const rect = windowRect(child);
+    if (
+      text.toString("utf16le", 0, length * 2) === "Wait" &&
+      rect.width > 0 &&
+      rect.height > 0
+    )
+      return { source: "native child HWND", point: centre(rect) };
+  }
+  try {
+    const { stdout } = await run(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NoLogo",
+        "-NonInteractive",
+        "-STA",
+        "-Command",
+        waitButtonBounds,
+      ],
+      {
+        windowsHide: true,
+        timeout: 6500,
+        env: {
+          ...process.env,
+          RIWAQ_PROBE_HWND: dialog,
+          RIWAQ_PROBE_PID: String(pid),
+        },
+      },
+    );
+    const rect = JSON.parse(stdout);
+    if (
+      ownedDialog(dialog, title, pid) &&
+      [rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) &&
+      rect.width > 0 &&
+      rect.height > 0
+    )
+      return { source: "UI Automation exact Wait button", point: centre(rect) };
+    return { error: "dialog or button bounds changed" };
+  } catch (error) {
+    return { error: error.code ?? error.name };
+  }
+}
 
 /** Everything Windows says about the windows that matter, at one moment. */
 function observe(w, other, point) {
@@ -222,39 +320,66 @@ async function mode(separate) {
     assert.equal(pidOf(other.hwnd), other.child.pid);
     const play = () => hud.getByTitle("تشغيل أو إيقاف مؤقت (Space)");
 
-    /** The program in front by a real click on its own strip. */
+    const ownsOther = () =>
+      isWindow(other.hwnd) && pidOf(other.hwnd) === other.child.pid;
     const setOtherTopmost = async (enabled) => {
+      assert.ok(ownsOther(), "the independent fixture still owns its window");
       other.setTopmost(enabled);
       await until(
-        () => topmost(other.hwnd) === enabled,
+        () => ownsOther() && topmost(other.hwnd) === enabled,
         "the independent program changed its topmost setting",
       );
     };
-    const toOther = async () => {
-      let click = await clickAt(other.strip, other.hwnd);
-      for (let retry = 0; !click.sent && retry < 5; retry++) {
-        // Expose the fixture's activation strip when the overlapping viewer
-        // is in front. Return it to the tested band before measuring a hit.
-        click = await clickAt(other.strip, other.hwnd, {
-          beforeHit: async () => {
-            if (topmost(other.hwnd)) await setOtherTopmost(false);
-            other.setTopmost(true);
-            for (let i = 0; i < 40 && rootAt(other.strip) !== other.hwnd; i++)
-              await delay(10);
+    const exposeOther = async (point) => {
+      if (topmost(other.hwnd)) await setOtherTopmost(false);
+      await setOtherTopmost(true);
+      await until(
+        () => rootAt(point) === other.hwnd,
+        "the independent click point is exposed",
+        800,
+      ).catch(() => false);
+    };
+    /** The program in front by a real click on its own strip. */
+    const toOther = async ({ from = null } = {}) => {
+      const initialOverlap = observe(w, other, other.strip);
+      const originallyTopmost = initialOverlap.topmost.independent;
+      const press = () =>
+        clickAt(other.strip, other.hwnd, {
+          beforeHit: () => {
+            assert.ok(
+              ownsOther(),
+              "the activation click still targets the fixture",
+            );
+            if (from)
+              assert.equal(
+                foreground(),
+                from,
+                "the activation click must start from the expected native foreground HWND",
+              );
           },
         });
-        if (!separate && topmost(other.hwnd)) await setOtherTopmost(false);
-      }
-      if (!click.sent)
-        throw new Error(
-          `the independent activation click hit ${observe(w, other, other.strip).hit}`,
+      let exposureCycles = 0;
+      try {
+        let click = await press();
+        while (!click.sent && exposureCycles < 5) {
+          exposureCycles++;
+          await exposeOther(other.strip);
+          click = await press();
+        }
+        if (!click.sent)
+          throw new Error(
+            `the independent activation click hit ${observe(w, other, other.strip).hit}`,
+          );
+        await until(
+          () => foreground() === other.hwnd,
+          "the independent program is in front",
+          5000,
         );
-      await until(
-        () => foreground() === other.hwnd,
-        "the independent program is in front",
-        5000,
-      );
-      return click;
+        return { ...click, initialOverlap, exposureCycles };
+      } finally {
+        if (topmost(other.hwnd) !== originallyTopmost)
+          await setOtherTopmost(originallyTopmost);
+      }
     };
     /** Whether a real click on its button reaches it, repeatedly. */
     const checkOther = async (name, { cycles = 3 } = {}) => {
@@ -397,28 +522,27 @@ async function mode(separate) {
         found = await until(
           () => {
             const h = dialogWindow(title);
-            return h !== "0" && h;
+            return ownedDialog(h, title, electronPid) && h;
           },
           "",
           3000,
         ).catch(() => "0");
-        if (found === "0" || pidOf(found) !== electronPid)
-          return { found: false };
+        if (!ownedDialog(found, title, electronPid)) return { found: false };
         // Something that happens while the question is open (D4).
         const meanwhile = during ? await during(found) : null;
+        if (!ownedDialog(found, title, electronPid))
+          return { found: false, meanwhile };
+        if (during) w = await handles();
         const r = windowRect(found);
-        const centre = {
-          x: r.x + Math.round(r.width / 2),
-          y: r.y + Math.round(r.height / 2),
-        };
+        const middle = centre(r);
         // Round 5: over MPV's on-top window a dialog of Riwaq's in front is
         // lifted above it by main's follow (every 400 ms,
         // core/transition.mjs dialogPlan). Nothing here moves it.
         const asked = Date.now();
         if (lift)
-          await until(() => rootAt(centre) === found, "", 1500).catch(() => {});
-        const liftMs = rootAt(centre) === found ? Date.now() - asked : null;
-        const seen = observe(w, other, centre);
+          await until(() => rootAt(middle) === found, "", 1500).catch(() => {});
+        const liftMs = rootAt(middle) === found ? Date.now() - asked : null;
+        const seen = observe(w, other, middle);
         const state = await controls();
         const dialogTopmost = topmost(found);
         const order = zOrder({
@@ -428,15 +552,18 @@ async function mode(separate) {
           independent: other.hwnd,
           dialog: found,
         });
-        const button = dialogButton(found, 0);
-        const buttonRect = button === "0" ? null : windowRect(button);
-        const buttonPoint = buttonRect && {
-          x: buttonRect.x + Math.round(buttonRect.width / 2),
-          y: buttonRect.y + Math.round(buttonRect.height / 2),
-        };
-        const buttonHit = buttonPoint ? rootAt(buttonPoint) : null;
+        const button = await findWaitButton(found, title, electronPid);
+        const buttonHit = button.point ? rootAt(button.point) : null;
         const click =
-          buttonHit === found && (await clickAt(buttonPoint, found));
+          buttonHit === found &&
+          (await clickAt(button.point, found, {
+            beforeHit: () =>
+              assert.ok(
+                ownedDialog(found, title, electronPid) &&
+                  foreground() === found,
+                "the exact isolated dialog owns foreground before the native Wait click",
+              ),
+          }).catch((error) => ({ sent: false, error: error.message })));
         const delivered =
           click &&
           click.sent &&
@@ -446,17 +573,27 @@ async function mode(separate) {
             "the native Wait button was delivered",
             2000,
           ).catch(() => false));
+        const dismissed =
+          delivered &&
+          (await until(
+            () => !ownedDialog(found, title, electronPid),
+            "the native Wait button dismissed the dialog",
+            2000,
+          ).catch(() => false));
         return {
           found: true,
           dialogHwnd: found,
-          dialogPid: pidOf(found) || electronPid,
+          dialogPid: electronPid,
           hit: seen.hitHwnd === found ? "dialog" : seen.hit,
           foreground:
             seen.foregroundHwnd === found ? "dialog" : seen.foreground,
           foregroundHwnd: seen.foregroundHwnd,
           hitHwnd: seen.hitHwnd,
+          button,
           buttonHit,
+          buttonClick: click || null,
           delivered: !!delivered,
+          dismissed: !!dismissed,
           liftMs,
           meanwhile,
           controls: state,
@@ -599,7 +736,15 @@ async function mode(separate) {
           : "D2. a question during the viewing is in front and takes the click",
         baseline && separate
           ? seen
-          : { pass: seen.hit === "dialog" && seen.delivered, ...seen },
+          : {
+              pass:
+                seen.hit === "dialog" &&
+                seen.foreground === "dialog" &&
+                (!separate || seen.topmost) &&
+                seen.delivered &&
+                seen.dismissed,
+              ...seen,
+            },
       );
       await checkReturn("D2. after the question closed");
     }
@@ -771,14 +916,29 @@ async function mode(separate) {
     // covers the fixture, raise only the independent window for its click.
     const clickIndependent = async (startup) => {
       const expose =
-        startup.foreground === "independent" &&
-        startup.hit === "mpv" &&
-        !startup.topmost.independent;
-      if (expose) await setOtherTopmost(true);
+        startup.foreground === "independent" && startup.hit === "mpv";
+      const originallyTopmost = startup.topmost.independent;
+      let exposureCycles = 0;
       try {
+        while (
+          expose &&
+          foreground() === other.hwnd &&
+          rootAt(other.press) !== other.hwnd &&
+          exposureCycles < 3
+        ) {
+          await exposeOther(other.press);
+          exposureCycles++;
+        }
         const before = other.clicks;
         const seen = observe(w, other, other.press);
-        const click = await clickAt(other.press, other.hwnd);
+        const click = await clickAt(other.press, other.hwnd, {
+          beforeHit: () => {
+            assert.ok(
+              ownsOther() && foreground() === other.hwnd,
+              "the fixture owns foreground before its guarded click",
+            );
+          },
+        }).catch((error) => ({ sent: false, error: error.message }));
         await until(() => other.clicks > before, "", 2000).catch(() => {});
         const delivered = other.clicks - before;
         return {
@@ -788,13 +948,17 @@ async function mode(separate) {
             click.sent &&
             delivered === 1 &&
             foreground() === other.hwnd,
-          exposedForClick: expose,
+          exposedForClick: exposureCycles > 0,
+          exposureCycles,
+          originallyTopmost,
           sent: click.sent,
+          error: click.error,
           delivered,
           ...seen,
         };
       } finally {
-        if (expose) await setOtherTopmost(false);
+        if (topmost(other.hwnd) !== originallyTopmost)
+          await setOtherTopmost(originallyTopmost);
       }
     };
     const returnAndClick = async (name) => {
@@ -1147,7 +1311,10 @@ async function mode(separate) {
             seen.found &&
             seen.meanwhile?.stolen.length === 0 &&
             seen.hit === "dialog" &&
-            seen.delivered,
+            seen.foreground === "dialog" &&
+            seen.topmost &&
+            seen.delivered &&
+            seen.dismissed,
           ...seen,
         },
       );
@@ -1214,21 +1381,33 @@ async function mode(separate) {
           tag,
         );
       const lowered = (hwnd, ms = 2500) =>
-        until(() => isWindow(hwnd) && !topmost(hwnd), "", ms)
+        until(
+          () => isWindow(hwnd) && pidOf(hwnd) === electronPid && !topmost(hwnd),
+          "",
+          ms,
+        )
           .then(() => true)
           .catch(() => false);
+      const d5Started = Date.now();
       const lowerLog = async () =>
         ((await call("diagnostics")).controls.transitions?.recent || []).filter(
-          (t) => t.kind === "dialog-lower" || t.kind === "dialog-lift",
+          (t) =>
+            Date.parse(t.at) >= d5Started &&
+            (t.kind === "dialog-lower" || t.kind === "dialog-lift"),
         );
+      const countLowered = (log) =>
+        log.filter((t) => t.kind === "dialog-lower" && t.result === "lowered")
+          .length;
       try {
         const a = await open("A");
         const b = await open("B");
         const aDown = a.hwnd !== "0" && (await lowered(a.hwnd));
         const aOpen = a.hwnd !== "0" && isWindow(a.hwnd);
         // B, lifted, loses the front to the program (a real click).
-        if (!topmost(other.hwnd)) await setOtherTopmost(true);
-        const away = await clickAt(other.strip, other.hwnd);
+        const away = await toOther().catch((error) => ({
+          sent: false,
+          error: error.message,
+        }));
         const bDown = b.hwnd !== "0" && (await lowered(b.hwnd));
         const programInFront = foreground() === String(other.hwnd);
         await close("A");
@@ -1246,23 +1425,30 @@ async function mode(separate) {
           () => {},
         );
         const cDown = c.hwnd !== "0" && (await lowered(c.hwnd));
-        const log = await lowerLog();
+        const log = await until(
+          async () => {
+            const entries = await lowerLog();
+            return countLowered(entries) >= 3 && entries;
+          },
+          "three observed dialog lowerings during D5",
+          2500,
+        ).catch(lowerLog);
         await close("C");
         step("D5. A then B, B to the program, C at the viewing's end", {
           pass:
             a.lifted &&
+            a.topmost &&
             b.lifted &&
+            b.topmost &&
             aDown &&
             aOpen &&
             away.sent &&
             bDown &&
             programInFront &&
             c.lifted &&
+            c.topmost &&
             cDown &&
-            (baseline ||
-              log.filter(
-                (t) => t.kind === "dialog-lower" && t.result === "lowered",
-              ).length >= 3),
+            (baseline || countLowered(log) >= 3),
           a,
           b,
           c,
@@ -1305,7 +1491,9 @@ async function mode(separate) {
             click.sent &&
             (baseline || home.recoveryMayAsk === true) &&
             seen.hit === "dialog" &&
-            seen.delivered,
+            seen.foreground === "dialog" &&
+            seen.delivered &&
+            seen.dismissed,
           away: away.recoveryMayAsk,
           home: home.recoveryMayAsk,
           backClick: click.sent,

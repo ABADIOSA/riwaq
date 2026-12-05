@@ -296,10 +296,14 @@ async function firstInput(windows) {
     y: Math.round(origin.y + box.y * box.dpr),
   };
   // The HUD's own layers before the click (main's diagnostics).
-  const inputNow = () =>
-    call("diagnostics")
-      .then((d) => d.controls ?? null)
+  const inputNow = async () => {
+    const sampleRequestedAt = Date.now();
+    return call("diagnostics")
+      .then((d) =>
+        d.controls ? { controls: d.controls, sampleRequestedAt } : null,
+      )
       .catch(() => null);
+  };
   const began = performance.now();
   let inputBefore = null;
   let foregroundBefore;
@@ -309,25 +313,44 @@ async function firstInput(windows) {
       foregroundBefore = foreground();
     },
   });
+  const clickFinishedAt = click.sent ? Date.now() : null;
   const acted =
     click.sent &&
     (await until(actionObserved, "the first click acted", 10000).catch(
       () => false,
     ));
-  // The page reports with its heartbeat (about once a second). Since round
-  // 6 each report carries its own number on the page (`seq`) and main says
-  // how long ago it arrived (`ageMs`), so a report with no increase can be
-  // told apart: newer than the one before the click (the press never
-  // reached the page) or not (the heartbeat is late, nothing is proven).
+  // The page reports with its heartbeat (about once a second). An increased
+  // sequence can still come from a report sent during the native click or
+  // before it. Subtract its age from the start of the diagnostic request
+  // to get a conservative bound for when main received that report.
   let inputAfter = null;
   const sameHud = () =>
     inputBefore &&
     inputAfter &&
-    inputBefore.generation === inputAfter.generation &&
-    inputBefore.viewing === inputAfter.viewing;
+    Number.isInteger(inputBefore.controls.generation) &&
+    Number.isInteger(inputBefore.controls.viewing) &&
+    inputBefore.controls.generation === inputAfter.controls.generation &&
+    inputBefore.controls.viewing === inputAfter.controls.viewing;
+  const reportFreshness = () => {
+    const seqBefore = inputBefore?.controls.input?.dom?.seq;
+    const report = inputAfter?.controls.input?.dom;
+    if (
+      clickFinishedAt === null ||
+      !sameHud() ||
+      !Number.isInteger(seqBefore) ||
+      !Number.isInteger(report?.seq) ||
+      !Number.isFinite(report?.ageMs) ||
+      report.ageMs < 0
+    )
+      return null;
+    return (
+      report.seq > seqBefore &&
+      inputAfter.sampleRequestedAt - report.ageMs > clickFinishedAt
+    );
+  };
   const delta = (key, layer) => {
-    const a = inputAfter?.input?.[layer];
-    const b = inputBefore?.input?.[layer];
+    const a = inputAfter?.controls.input?.[layer];
+    const b = inputBefore?.controls.input?.[layer];
     if (!sameHud() || !a || !b) return null;
     const pick = (o) => (layer === "native" ? o.counts?.[key] : o[key]) || 0;
     const change = pick(a) - pick(b);
@@ -335,7 +358,7 @@ async function firstInput(windows) {
   };
   if (paused) {
     inputAfter = await inputNow();
-    if (click.sent && inputBefore?.input?.dom)
+    if (click.sent && inputBefore?.controls.input?.dom)
       await until(
         async () => {
           const next = await inputNow();
@@ -343,27 +366,34 @@ async function firstInput(windows) {
           inputAfter = next;
           return (
             !sameHud() ||
-            ["down", "up", "click"].every((key) => delta(key, "dom") > 0)
+            (reportFreshness() === true &&
+              ["down", "up", "click"].every((key) => delta(key, "dom") > 0))
           );
         },
         "the HUD reported the click in its heartbeat",
         3500,
       ).catch(() => false);
   }
-  const input = inputAfter?.input;
-  const seqBefore = inputBefore?.input?.dom?.seq;
+  const events = await evaluate("window.riwaqLongInput", kind).catch(
+    () => null,
+  );
+  // A HUD BrowserWindow can persist across a renderer reload. The fixture's
+  // listeners survive only in the renderer document that existed at setup.
+  const sameDocument = Array.isArray(events);
+  const input = inputAfter?.controls.input;
+  const seqBefore = inputBefore?.controls.input?.dom?.seq;
   const seqAfter = input?.dom?.seq;
-  const fresh =
-    sameHud() && Number.isFinite(seqBefore) && Number.isFinite(seqAfter)
-      ? seqAfter > seqBefore
-      : null;
-  const pageSaw = ["down", "up", "click"].some((key) => delta(key, "dom") > 0);
+  const fresh = sameDocument ? reportFreshness() : null;
+  const pageSaw =
+    fresh === true &&
+    ["down", "up", "click"].some((key) => delta(key, "dom") > 0);
   const layers = paused
     ? {
         attempted: click.sent,
         nativeHit: click.hit === hwnd ? "hud" : click.hit,
         traced: !!input?.trace,
         sameHud: !!sameHud(),
+        sameDocument,
         hudWindow: input?.native
           ? {
               pointerDown: delta("pointerDown", "native"),
@@ -382,13 +412,18 @@ async function firstInput(windows) {
               up: delta("up", "dom"),
               click: delta("click", "dom"),
               heartbeatSawInput: pageSaw || null,
-              // seen: a report counted the press; missing: a newer report
-              // than the one before the click did not; unreported: no newer
-              // report arrived, so the heartbeat was late (or the HUD
-              // changed) and the page's side is unknown.
+              // Only a fresh report after a sent click can establish an
+              // observation. Otherwise the renderer's side is unknown.
               verdict: pageSaw ? "seen" : fresh ? "missing" : "unreported",
               fresh,
-              reports: fresh === null ? null : seqAfter - seqBefore,
+              reports:
+                sameHud() &&
+                sameDocument &&
+                Number.isInteger(seqBefore) &&
+                Number.isInteger(seqAfter) &&
+                seqAfter >= seqBefore
+                  ? seqAfter - seqBefore
+                  : null,
               ageMs: Number.isFinite(input.dom.ageMs) ? input.dom.ageMs : null,
               visible: input.dom.visible,
               focused: input.dom.focused,
@@ -408,7 +443,7 @@ async function firstInput(windows) {
     domHit: box.domHit,
     foregroundBefore,
     foregroundAfter: foreground(),
-    events: await evaluate("window.riwaqLongInput", kind).catch(() => null),
+    events,
     ms: Math.round(performance.now() - began),
   };
 }
