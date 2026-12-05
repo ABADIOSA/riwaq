@@ -324,7 +324,16 @@ async function mode(separate) {
       isWindow(other.hwnd) && pidOf(other.hwnd) === other.child.pid;
     const setOtherTopmost = async (enabled) => {
       assert.ok(ownsOther(), "the independent fixture still owns its window");
-      other.setTopmost(enabled);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          other.setTopmost(enabled);
+          break;
+        } catch (error) {
+          // WinForms reads the control file on a timer and can hold it briefly.
+          if (error.code !== "EBUSY" || attempt >= 5) throw error;
+          await delay(20);
+        }
+      }
       await until(
         () => ownsOther() && topmost(other.hwnd) === enabled,
         "the independent program changed its topmost setting",
@@ -343,9 +352,10 @@ async function mode(separate) {
     const toOther = async ({ from = null } = {}) => {
       const initialOverlap = observe(w, other, other.strip);
       const originallyTopmost = initialOverlap.topmost.independent;
-      const press = () =>
+      const press = (expose = false) =>
         clickAt(other.strip, other.hwnd, {
-          beforeHit: () => {
+          beforeHit: async () => {
+            if (expose) await exposeOther(other.strip);
             assert.ok(
               ownsOther(),
               "the activation click still targets the fixture",
@@ -363,8 +373,7 @@ async function mode(separate) {
         let click = await press();
         while (!click.sent && exposureCycles < 5) {
           exposureCycles++;
-          await exposeOther(other.strip);
-          click = await press();
+          click = await press(true);
         }
         if (!click.sent)
           throw new Error(
@@ -920,25 +929,29 @@ async function mode(separate) {
       const originallyTopmost = startup.topmost.independent;
       let exposureCycles = 0;
       try {
+        const before = other.clicks;
+        let seen = observe(w, other, other.press);
+        const press = (reveal = false) =>
+          clickAt(other.press, other.hwnd, {
+            beforeHit: async () => {
+              if (reveal) await exposeOther(other.press);
+              assert.ok(
+                ownsOther() && foreground() === other.hwnd,
+                "the fixture owns foreground before its guarded click",
+              );
+              seen = observe(w, other, other.press);
+            },
+          }).catch((error) => ({ sent: false, error: error.message }));
+        let click = await press();
         while (
+          !click.sent &&
           expose &&
           foreground() === other.hwnd &&
-          rootAt(other.press) !== other.hwnd &&
           exposureCycles < 3
         ) {
-          await exposeOther(other.press);
           exposureCycles++;
+          click = await press(true);
         }
-        const before = other.clicks;
-        const seen = observe(w, other, other.press);
-        const click = await clickAt(other.press, other.hwnd, {
-          beforeHit: () => {
-            assert.ok(
-              ownsOther() && foreground() === other.hwnd,
-              "the fixture owns foreground before its guarded click",
-            );
-          },
-        }).catch((error) => ({ sent: false, error: error.message }));
         await until(() => other.clicks > before, "", 2000).catch(() => {});
         const delivered = other.clicks - before;
         return {
@@ -1372,6 +1385,7 @@ async function mode(separate) {
           hwnd,
           centre,
           lifted,
+          foreground: foreground() === hwnd,
           topmost: hwnd !== "0" && topmost(hwnd),
         };
       };
@@ -1404,7 +1418,7 @@ async function mode(separate) {
         const aDown = a.hwnd !== "0" && (await lowered(a.hwnd));
         const aOpen = a.hwnd !== "0" && isWindow(a.hwnd);
         // B, lifted, loses the front to the program (a real click).
-        const away = await toOther().catch((error) => ({
+        const away = await toOther({ from: b.hwnd }).catch((error) => ({
           sent: false,
           error: error.message,
         }));
@@ -1437,8 +1451,10 @@ async function mode(separate) {
         step("D5. A then B, B to the program, C at the viewing's end", {
           pass:
             a.lifted &&
+            a.foreground &&
             a.topmost &&
             b.lifted &&
+            b.foreground &&
             b.topmost &&
             aDown &&
             aOpen &&
@@ -1446,6 +1462,7 @@ async function mode(separate) {
             bDown &&
             programInFront &&
             c.lifted &&
+            c.foreground &&
             c.topmost &&
             cDown &&
             (baseline || countLowered(log) >= 3),
