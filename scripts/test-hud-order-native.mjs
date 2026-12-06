@@ -517,7 +517,7 @@ async function mode(separate) {
             message: "Round 4 verification question",
             type: "warning",
             buttons: ["Wait", "Reload"],
-            cancelId: 0,
+            cancelId: 1,
             noLink: true,
             signal: globalThis.__round4Question.signal,
           })
@@ -1418,12 +1418,31 @@ async function mode(separate) {
         const aDown = a.hwnd !== "0" && (await lowered(a.hwnd));
         const aOpen = a.hwnd !== "0" && isWindow(a.hwnd);
         // B, lifted, loses the front to the program (a real click).
+        const bAwayStarted = Date.now();
         const away = await toOther({ from: b.hwnd }).catch((error) => ({
           sent: false,
           error: error.message,
         }));
         const bDown = b.hwnd !== "0" && (await lowered(b.hwnd));
         const programInFront = foreground() === String(other.hwnd);
+        const bConfirmed =
+          baseline ||
+          !!(await until(
+            async () =>
+              isWindow(b.hwnd) &&
+              pidOf(b.hwnd) === electronPid &&
+              !topmost(b.hwnd) &&
+              foreground() === String(other.hwnd) &&
+              (await lowerLog()).some(
+                (t) =>
+                  t.kind === "dialog-lower" &&
+                  t.result === "lowered" &&
+                  t.front === "other" &&
+                  Date.parse(t.at) >= bAwayStarted,
+              ),
+            "A and B confirmed lowered while B remains open",
+            2500,
+          ).catch(() => false));
         await close("A");
         await close("B");
         await delay(600);
@@ -1460,6 +1479,7 @@ async function mode(separate) {
             aOpen &&
             away.sent &&
             bDown &&
+            bConfirmed &&
             programInFront &&
             c.lifted &&
             c.foreground &&
@@ -1473,6 +1493,7 @@ async function mode(separate) {
           aOpen,
           away,
           bDown,
+          bConfirmed,
           programInFront,
           cDown,
           log,
