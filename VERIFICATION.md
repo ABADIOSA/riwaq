@@ -1,5 +1,71 @@
 # Verification — Riwaq
 
+## 2026-12-05 — 0.58.0 Beta, independent Windows qualification round 7
+
+**NO-GO for release.** The previously observed first-input failure after prolonged
+minimization remains unresolved. The only available Windows console was shared,
+so the six duration cases and sleep/lock were environment-blocked. The independent
+report includes the remaining sequence and the captured Win32 evidence.
+[Arabic independent review](docs/Riwaq-v0.58.0-Codex-Round7-Independent-Review-AR.md) ·
+[Arabic remediation handoff](docs/Riwaq-v0.58.0-Claude-Remediation-Round7-AR.md)
+
+- [PR #164](https://github.com/ABADIOSA/riwaq/pull/164), branch
+  `claude/inspiring-edison-cyfo7h`. Received `c9ff98e5614730ffe2f2443c952e79bc95be4e8c`
+  (tree `48ef61958de047cc3ded1b39f0a3bcf5d556e5be`). Windows-tested runtime
+  `94fb5ad368ff5185c5dfce5301620189661424a0` (tree
+  `0155bf02b8acdbda2fee8bc80012321793301515`). Windows fixtures
+  `8f26b93f794da0081d9239b47dafdb5c490edccd` (tree
+  `ebd0b7186540540402f7523d05a7c75a11c87142`). Complete-matrix fixture
+  `8b6aa423442b3fcebc3b4355eeed91c151755c11`; final D5 witness
+  `a3b42bca6c8f02d39d887b268eefb60b16415c16` (tree
+  `aac7e0db04262995a13d223340fc54c89fc4b4ea`). The documentation-only head
+  and its GitHub identity are recorded in the evidence archive.
+- Windows x64 26300.10075, Node 24.19.0, Electron 44.9.3, Chromium 141.0.7390.37,
+  pinned MPV 0.41.0. Standalone V0 and V1 reproduced early foreground theft.
+  Required V2–V6 passed across the full test and the corrected guarded V5/V6
+  rerun. V5 alone activated. Video loaded and advanced after the presented
+  window restored to fullscreen. Forced observational V8 captured a native
+  activation after the immediate helper result said `refused`.
+- The original `keepShown` could bypass the fixture-only presentation hold.
+  A second arrival in the start loop could attempt activation again after a
+  follow had completed it. Both regressions failed before the runtime changes
+  and passed afterward. The duration fixture also requires a provably fresh
+  post-click report from the same HUD and renderer document to classify loss.
+- Original source F8 passed playing and paused and kept external subtitle
+  title, language and opaque selection. Minimize/restore 11/11, deterministic
+  smoke 16/16, headless PageRecovery 41/41 and native recovery 8/8 passed.
+  Windows F8 handled a suspended MPV, while the production detector-positive
+  branch stayed unverified.
+- Final host unit suite 1,577/1,583, zero failures, six skips. All 14 Chromium
+  suites passed on the incoming commit; the release fixes touch no web inputs.
+  On Windows, both exact layout refs passed the original search test and all
+  48 companion measurements had zero search-center deviation. Windows NTFS
+  and the local TorrServer swarm passed. The production audit had four high
+  entries from the inherited `ip` dependency and zero critical findings.
+- With the 1,500 ms test hold, both layouts kept MPV minimized through the
+  switch and presented it quietly with the independent program in front.
+  Separate 12f passed; embedded 12f lacked the matching WinEvent. Both layouts
+  passed 12a–12e and 12g and took the first guarded HUD click after returning.
+  Full delayed matrix 42/49 embedded and 48/52 separate. Embedded inactive
+  restore put HUD in the foreground in that source run and the full packaged
+  run. The same row passed the initial source attempts and the separate runs.
+- Real PageRecovery deferred an injected `unresponsive` event from a busy
+  renderer until a native HUD Stop. It opened a same-process unowned native
+  `#32770` dialog and dismissed with native Enter. Targeted D5 confirmed three
+  native topmost removals in the source and `win-unpacked`. D2, D3 and D4
+  lacked proof of intended button delivery and dismissal by real mouse click.
+- Windows x64 NSIS and portable builds succeeded with `--publish never`.
+  They are unsigned, and extracted payload identities match `win-unpacked`.
+  The NSIS installer wizard, actual installation and installed app launch,
+  installed upgrade and uninstall are unverified in Round 7. The actual
+  portable passed bundled MPV decoding, DPAPI, two paused compatibility
+  restarts and the offline wordmark in both languages. The ordinary portable
+  wrote no exit trace. `win-unpacked` passed playing and paused F8 with the
+  first native Stop click and retained subtitle metadata and `hdrMode`.
+  Targeted packaged 12a–12g passed 7/7 separate and 6/7 embedded, with the
+  matching `WinEvent` still missing for embedded 12f. All first return clicks
+  passed. HDR hardware output remains unverified.
+
 ## 2026-12-04 — 0.58.0 Beta, Claude remediation round 6
 
 **NO-GO for release; ready for independent Windows verification (round 7).**
