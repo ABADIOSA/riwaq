@@ -8,7 +8,11 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { jsxLanguage, translatingRuntime } from "./vite.config.mjs";
+import {
+  jsxLanguage,
+  translatingRuntime,
+  wordmarkLicense,
+} from "./vite.config.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const { version } = JSON.parse(readFileSync(here("./package.json"), "utf8"));
@@ -58,7 +62,12 @@ export default defineConfig({
   root: here("./web"),
   base: "./",
   publicDir: false,
-  plugins: [react(jsxLanguage.plugin), translatingRuntime, siteFiles()],
+  plugins: [
+    react(jsxLanguage.plugin),
+    translatingRuntime,
+    wordmarkLicense,
+    siteFiles(),
+  ],
   define: {
     "import.meta.env.RIWAQ_VERSION": JSON.stringify(version),
     // Empty unless a test or a developer points the site at a local

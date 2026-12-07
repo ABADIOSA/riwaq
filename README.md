@@ -36,12 +36,16 @@
 
 اختر أحدث إصدار منشور من [صفحة الإصدارات](https://github.com/ABADIOSA/riwaq/releases)، واستخدم `SHA256SUMS.txt` للتحقق من البصمة. الملف غير موقّع بشهادة ناشر ويندوز، فقد يظهر تنبيه SmartScreen.
 
-### الجديد في 0.57.0 · تجريبي
+### الجديد في 0.58.0 · تجريبي
 
-- **زجاج بثلاث طبقات:** أزرار يضيئها الضوء من الأعلى بحافة لامعة وظل من جزأين، وقوائم عائمة بزجاج أكثف، ونوافذ بانعكاس عريض وحبيبات الزجاج المصنفر. النص بنفس وضوحه، و«مصمت» وتقليل الشفافية يبقيانه معتمًا (#158).
-- **شعار رِواق الرسمي** أعلى الشاشة: وحده حين تُطوى القائمة أو العجلة، ومعه اسم رِواق حين تتّسع. صفحة «الشعار والأيقونة» صارت للون الشعار فقط، وأُزيلت أنماط الشعار ورابط الصورة (#159).
-- **«Download subtitle»** بالمفرد في الواجهة الإنجليزية لأنها تحفظ ترجمة واحدة، وتُرقَّم الترجمتان إذا تشابه اسماهما (#157).
-- قائمة إجراءات العمل صارت زجاجية، وأسهم الصفوف لم تعد تُضبّب ما خلفها أثناء التمرير.
+- **استعادة النافذة بعد التصغير** تحسّنت عودة أدوات المشغّل، وتوفّر الواجهة خيار التعافي عند تعليقها.
+- **فصول أوضح:** أُزيل شريط أسماء الفصول تحت شريط التقديم، ويظهر اسم الفصل يمين الوقت تحت المعاينة، واسم الفصل الحالي زر يفتح قائمة كل الفصول بوقت بدايتها (#163).
+- **زجاج أدق:** حافة علوية يلمسها الضوء وظل خفيف أسفلها، وحافة لامعة للقوائم والنوافذ، وحالات موحّدة لأزرار شريط المشغل (#158).
+- **خط اسم رِواق:** يظهر الاسم بجوار الشعار بخط سينمائي بالعربية والإنجليزية ويعمل دون اتصال (#159).
+
+يحسّن هذا الإصدار التجريبي التصغير والاستعادة وأدوات التشغيل والتعافي في ويندوز. أُجّلت اختبارات التصغير المطوّل والتحقّق بعد السكون أو قفل الشاشة. سبق أن فقدت الواجهة الاستجابة للإدخال بعد بقائها مصغّرة مدة طويلة. لم يُحسم سبب المشكلة أو حلّها. إذا تكرّرت معك، أبلغنا عبر [قضية GitHub رقم 162](https://github.com/ABADIOSA/riwaq/issues/162).
+
+إذا رغبت في الإبلاغ، اذكر إصدار رِواق وإصدار ويندوز، والمدة التقريبية للتصغير، وما إذا كان الفيديو يعمل أو كان متوقفًا مؤقتًا، وما إذا كان المشغّل مضمّنًا أو في نافذة HDR منفصلة، وما إذا استعدت رِواق بعد السكون أو القفل، وهل عملت النقرة الأولى وهل أعاد F8 أدوات التحكّم. يمكنك إرفاق تقرير تشخيص بعد تنقيحه. احذف بيانات الدخول وسجلّ المشاهدة وأي معلومات شخصية من البلاغ والمرفقات.
 
 الإصدارات السابقة في [سجل الإصدارات](docs/CHANGELOG.md).
 
@@ -73,7 +77,7 @@
 
 ### الخصوصية والحدود
 
-- [سياسة الخصوصية](PRIVACY.ar.md) ([English](PRIVACY.md)) تشرح ما يبقى على جهازك وما يُرسل ولمن. تجدها أيضاً في **الإعدادات ← النظام والتشخيص ← الخصوصية**.
+- [سياسة الخصوصية 1.5](PRIVACY.ar.md) ([English](PRIVACY.md)) تشرح ما يبقى على جهازك وما يُرسل ولمن. تجدها أيضاً في **الإعدادات ← النظام والتشخيص ← الخصوصية**.
 - مفاتيحك وحساباتك تنحفظ مشفّرة على جهازك. رِواق ما يطلب كلمات مرور المنصات، وما يرسل سجل مشاهدتك إلا للمنصات اللي تفعّل التسجيل فيها.
 - صندوق الإشعارات يقرأ ملف الإشعارات العام من GitHub عند فتح رِواق وكل 15 دقيقة، بدون أي بيانات عنك. تقدر توقفه من نافذة الإشعارات.
 - إحصاءات استخدام اختيارية ومعطلة افتراضياً، ترسل معرّف جهاز عشوائياً والإصدار ونوع التطبيق فقط. لا تُرسل سجل المشاهدة أو الحساب، والموافقة لا تتزامن. [التفاصيل والتفعيل للأدمن](docs/ADMIN.md#usage-dashboard).
@@ -115,12 +119,16 @@ Riwaq brings Stremio addons into a right-to-left Arabic interface, also availabl
 
 Choose the newest published release from the [releases page](https://github.com/ABADIOSA/riwaq/releases) and use `SHA256SUMS.txt` to verify the files. The files carry no Windows publisher signature, so SmartScreen may warn.
 
-### What's new in 0.57.0 · Beta
+### What's new in 0.58.0 · Beta
 
-- **Glass in three levels:** buttons lit from above with a bright edge and a two-part shadow, floating menus in a denser glass, and dialogs with a broad reflection and a frosted grain. Text reads as clearly as before, and Solid and reduced transparency keep it opaque (#158).
-- **Riwaq's official mark** in the top bar: on its own when the menu or the wheel is collapsed, with Riwaq's name when it is expanded. The "Logo & icon" page now sets the logo's colour only; the logo styles and the picture link are gone (#159).
-- **"Download subtitle"** is singular, since it saves one subtitle, and two subtitles with the same name are numbered (#157).
-- A title's actions menu is glass now, and row arrows no longer blur what is behind them while you scroll.
+- **Window restore after minimising** improves how the player controls return. Recovery options are available when the interface becomes unresponsive.
+- **Clearer chapters:** the strip of chapter names under the timeline is gone, the chapter's name shows right of the time under the preview, and the current chapter's name is a button that opens every chapter with its start time (#163).
+- **Finer glass:** a top edge that catches the light with a faint shade at its foot, a bright rim on menus and dialogs, and one set of states for the player bar's controls (#158).
+- **Riwaq wordmark:** the name beside the mark uses a cinematic typeface in Arabic and English, bundled for offline use (#159).
+
+This Beta improves minimise and restore behaviour, native playback controls and recovery on Windows. Extended testing while minimised and qualification after sleep or screen lock were deferred. A previously observed loss of input after a long period minimised remains unresolved, and its cause is unconfirmed. Please report any recurrence through [GitHub issue #162](https://github.com/ABADIOSA/riwaq/issues/162).
+
+If you choose to report it, include your Riwaq and Windows versions, the approximate time minimised, whether playback was active or paused, whether it used embedded playback or separate HDR mode, whether Riwaq was restored after sleep or screen lock, whether the first click worked, and whether F8 restored the controls. A sanitised diagnostic report is optional. Remove account credentials, viewing history and personal information from the report and attachments.
 
 Earlier releases are in the [changelog](docs/CHANGELOG.md).
 
@@ -153,7 +161,7 @@ Earlier releases are in the [changelog](docs/CHANGELOG.md).
 
 ### Privacy and limits
 
-- The [privacy policy](PRIVACY.md) ([العربية](PRIVACY.ar.md)) explains what stays on your device, what is sent and to whom. It is also in **Settings → System & diagnostics → Privacy**.
+- The [privacy policy 1.5](PRIVACY.md) ([العربية](PRIVACY.ar.md)) explains what stays on your device, what is sent and to whom. It is also in **Settings → System & diagnostics → Privacy**.
 - Keys and accounts are stored encrypted on your machine. Riwaq never asks for platform passwords. It sends your viewing history only to platforms where you turn tracking on.
 - The notification inbox reads Riwaq's public notice file from GitHub when Riwaq opens and every 15 minutes, sending nothing about you. You can turn it off in the notifications window.
 - Optional usage counts are off by default. They send a random device identifier, app version and platform only; no viewing history or account. Consent never syncs. [Admin setup and limits](docs/ADMIN.md#usage-dashboard).

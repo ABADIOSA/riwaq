@@ -1,0 +1,303 @@
+{
+  "implementation": "ref e69c6fa",
+  "sources": {
+    "electron/page-recovery.mjs": "0a072a65b68e400aa7a637a0bd115a7027366ae7",
+    "core/window-life.mjs": "4c9b043a56f796c5e6e672b2a763976176f0e474"
+  },
+  "platform": "linux",
+  "electron": "44.9.3",
+  "exitCode": 0,
+  "scenarios": [
+    {
+      "name": "explicit-recovery",
+      "restored": false,
+      "startedAfterExit": false,
+      "interaction": null,
+      "state": {
+        "crashed": true,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "pass": false,
+      "events": [
+        {
+          "t": 51,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 57,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 58,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 58,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "busy-renderer-recovery",
+      "blocked": true,
+      "restored": false,
+      "interaction": null,
+      "state": {
+        "crashed": true,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "pass": false,
+      "events": [
+        {
+          "t": 40,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 1343,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 1345,
+          "event": "electron:did-start-loading"
+        },
+        {
+          "t": 1349,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 1350,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 1350,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "native-hang-dialog",
+      "unresponsive": false,
+      "asked": [],
+      "status": "not-produced",
+      "pass": null,
+      "events": [
+        {
+          "t": 42,
+          "event": "electron:did-stop-loading"
+        }
+      ]
+    },
+    {
+      "name": "already-crashed",
+      "restored": false,
+      "interaction": null,
+      "state": {
+        "crashed": true,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "pass": false,
+      "events": [
+        {
+          "t": 30,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 34,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 35,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 35,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "ordinary-crash",
+      "restored": true,
+      "interaction": {
+        "answered": true,
+        "inputClick": true
+      },
+      "state": {
+        "crashed": false,
+        "loading": false,
+        "budget": 1,
+        "op": null
+      },
+      "pass": true,
+      "events": [
+        {
+          "t": 34,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 38,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 38,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 288,
+          "event": "log:renderer-reload",
+          "reason": "crash"
+        },
+        {
+          "t": 290,
+          "event": "electron:did-start-loading"
+        },
+        {
+          "t": 319,
+          "event": "electron:did-finish-load"
+        },
+        {
+          "t": 319,
+          "event": "electron:did-stop-loading"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "shutdown-terminating",
+      "state": {
+        "crashed": true,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "started": false,
+      "pass": true,
+      "events": [
+        {
+          "t": 31,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 38,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 39,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 39,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "shutdown-before-reload",
+      "state": {
+        "crashed": true,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "started": false,
+      "pass": true,
+      "events": [
+        {
+          "t": 34,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 39,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 41,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 41,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "target-replaced",
+      "state": {
+        "crashed": true,
+        "loading": false,
+        "budget": 0,
+        "op": null
+      },
+      "started": false,
+      "pass": true,
+      "events": [
+        {
+          "t": 30,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        },
+        {
+          "t": 34,
+          "event": "electron:did-stop-loading"
+        },
+        {
+          "t": 36,
+          "event": "log:renderer-gone",
+          "reason": "crashed"
+        },
+        {
+          "t": 36,
+          "event": "electron:render-process-gone",
+          "reason": "crashed"
+        }
+      ],
+      "asked": []
+    },
+    {
+      "name": "window-destroyed",
+      "state": {
+        "crashed": null,
+        "loading": null,
+        "budget": 0,
+        "op": null
+      },
+      "pass": true,
+      "events": [
+        {
+          "t": 29,
+          "event": "log:renderer-reload",
+          "reason": "hang"
+        }
+      ],
+      "asked": []
+    }
+  ]
+}

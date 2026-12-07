@@ -1,0 +1,69 @@
+# Round 6 verification matrix, Linux container (no Windows)
+# Node v24.22.3 / npm 11.19.1 (/opt/node24), Playwright Chromium 158.0.8127.36
+# One line per step: exit code and seconds where timed; then the last result line of each log.
+
+npm test, npm run check, npm run build, npm run build:web on d210d37e982e1f97c6d1e4966c33c6bd6fbd48bb (tree 6cd896f5ab7820d9458ef9b0a86b004403de6c4d)
+npm test and npm run check again on d85281f0a589418d3264950420f6d1ee2978d651 (tree 2debf99173414353d0a75feb9e7767c7f43fce72)
+Chromium suites on the d210d37 build; d85281f changes only scripts/test-hud-order-native.mjs (Windows only)
+
+npm-test (d210d37) exit=0: tests 1581, pass 1580, fail 0, skipped 1 (Windows file-sharing flags)
+npm-test (d85281f) exit=0: tests 1581, pass 1580, fail 0, skipped 1
+npm-check exit=0: All matched files use Prettier code style!
+npm-build exit=0
+npm-build-web exit=0
+chromium: test-smoke-ui exit=0 secs=6
+chromium: test-web exit=0 secs=65
+chromium: test-hud-keys exit=0 secs=7
+chromium: test-ui-overhaul exit=0 secs=37
+chromium: test-ui-feedback exit=1 secs=86
+chromium: test-ui-browse exit=0 secs=58
+chromium: test-ui-beta exit=0 secs=65
+chromium: test-ui-review155 exit=0 secs=101
+chromium: test-ui-review155-round2 exit=0 secs=60
+chromium: test-web-durability exit=0 secs=13
+chromium: test-ui-nav-top exit=0 secs=61
+chromium: test-ui-brand-glass exit=0 secs=52
+follow-up: feedback-130-after-1 exit=1
+follow-up: feedback-130-after-2 exit=1
+follow-up: feedback-130-after-3 exit=1
+follow-up: feedback-130-before-1 exit=1
+follow-up: feedback-130-before-2 exit=1
+follow-up: feedback-130-before-3 exit=1
+follow-up: test-ui-feedback-rerun exit=1
+follow-up: test-ui-chapters exit=0
+follow-up: test-downloads-quality exit=0
+
+test-smoke-ui:       "status": "passed"
+test-web: Web smoke passed. Screenshots in <repo>/.cache/web-smoke
+test-hud-keys: HUD keyboard: OK
+test-ui-overhaul: 17/17 passed
+test-ui-feedback: 25/26 passed · evidence in <repo>/.cache/ui-feedback
+test-ui-browse: 39/39 passed · evidence in <repo>/.cache/ui-rebuild/after
+test-ui-beta: 20/20 passed · evidence in <repo>/.cache/ui-beta
+test-ui-review155: 20/20 passed · evidence in <repo>/.cache/ui-review155
+test-ui-review155-round2: 16/16 passed
+test-web-durability: 35/35 passed (Chromium 158.0.8127.36)
+test-ui-nav-top: 54/54 passed
+test-ui-brand-glass: 28/28 passed
+test-ui-chapters: 23/23 passed
+test-smoke-ui stages: 8 passed, 0 failed
+test-downloads-quality (RIWAQ_PLAYWRIGHT=/opt/node-tools/node_modules/playwright): 46 PASS, 0 FAIL
+
+# The one failing check, before and after
+# test-ui-feedback.mjs: 25/26, the failure is
+✗ #130/#131 en: one gutter, a centred search: 1024/false: search off by 13.265625
+# Rerun alone (UI_ONLY='#130') three times on d210d37's dist-web and three times on 368cef6's
+# dist-web (a worktree of the starting commit, RIWAQ_WEB_DIST): the same failure, the same 13.265625 px, all six.
+feedback-130-after-1: ✗ #130/#131 en: one gutter, a centred search: 1024/false: search off by 13.265625
+feedback-130-after-2: ✗ #130/#131 en: one gutter, a centred search: 1024/false: search off by 13.265625
+feedback-130-after-3: ✗ #130/#131 en: one gutter, a centred search: 1024/false: search off by 13.265625
+feedback-130-before-1: ✗ #130/#131 en: one gutter, a centred search: 1024/false: search off by 13.265625
+feedback-130-before-2: ✗ #130/#131 en: one gutter, a centred search: 1024/false: search off by 13.265625
+feedback-130-before-3: ✗ #130/#131 en: one gutter, a centred search: 1024/false: search off by 13.265625
+# Full rerun of test-ui-feedback.mjs: 25/26 passed · evidence in <repo>/.cache/ui-feedback
+# The check compares the masthead search box's centre with the window's, which likely depends on the side
+# columns' text widths and so on the fonts (not proven; this container's sans-serif is Inter). Round 5's container
+# passed 26/26 and Codex's Windows run passed. Pre-existing here, not caused by round 6 (no layout change).
+
+# Not re-run: test-page-recovery-native.mjs (electron/page-recovery.mjs and core/window-life.mjs unchanged since 368cef6).
+# npm audit --omit=dev: see npm-audit-omit-dev-node24.txt (exit 1, 4 high, the inherited ip chain, 0 critical; --force not applied).

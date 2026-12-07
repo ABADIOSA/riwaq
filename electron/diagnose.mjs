@@ -88,6 +88,7 @@ export async function runDiagnostics(deps) {
     rendererErrors = [],
     torrentEngine = null,
     controls = null,
+    lifecycle = null,
     fetcher = fetch,
     run = runProgram,
     userData = app.getPath("userData"),
@@ -337,6 +338,23 @@ export async function runDiagnostics(deps) {
           "أدوات رِواق لم تؤكد أنها تعمل لهذه المشاهدة، فأدوات MPV تعمل احتياطاً. F8 يستعيدها",
         data: c,
       };
+    // Another program in front: over MPV's window the HUD steps aside
+    // (core/window-life.mjs hudPolicy), which is not a failure.
+    if (c.separate && c.decision?.reason === "other-front")
+      return {
+        detail:
+          "برنامج آخر في الواجهة، فتتنحى أدوات رِواق عن نافذة MPV وتعمل أدوات MPV حتى تعود إلى المشاهدة",
+        data: c,
+      };
+    // Windows did not say who is in front (core/window-life.mjs frontFor):
+    // the HUD steps aside rather than act on a guess, which is worth a look.
+    if (c.separate && c.decision?.reason === "unknown-front")
+      return {
+        status: "warn",
+        detail:
+          "تعذّر على رِواق أن يقرأ من ويندوز النافذة التي في الواجهة، فتتنحى أدوات رِواق عن نافذة MPV وتعمل أدوات MPV حتى تنجح القراءة",
+        data: c,
+      };
     if (c.separate && !(c.visible && c.covered))
       return {
         status: "warn",
@@ -352,6 +370,55 @@ export async function runDiagnostics(deps) {
           ? "أدوات رِواق فوق نافذة MPV الخاصة (HDR حقيقي)"
           : "أدوات رِواق فوق الصورة",
       data: c,
+    };
+  });
+
+  // Minimise, restore, sleep and lock (issue #162, core/window-life.mjs):
+  // counts and times only, recorded on this computer.
+  await add("window-life", "الاستجابة بعد التصغير", async () => {
+    const life = lifecycle?.();
+    if (!life) return { status: "skip", detail: "غير متاح في هذه النسخة" };
+    const counts = life.counts || {};
+    const n = (k) => counts[k] || 0;
+    // From a restore to the page's next frame callback: the page runs and
+    // scheduled a frame, not proof a picture reached the screen.
+    const ms = life.frameMs || {};
+    const problems = [];
+    if (n("restore-stalled"))
+      problems.push(`${n("restore-stalled")} استعادة لم تستجب خلالها الواجهة`);
+    if (n("unresponsive"))
+      problems.push(`${n("unresponsive")} مرة توقفت فيها الواجهة عن الاستجابة`);
+    if (n("renderer-gone"))
+      problems.push(`${n("renderer-gone")} مرة توقفت فيها صفحة رِواق`);
+    if (n("renderer-recovery-failed"))
+      problems.push(
+        `${n("renderer-recovery-failed")} مرة تعذّرت فيها إعادة تحميل الواجهة`,
+      );
+    if (n("gpu-gone"))
+      problems.push(`${n("gpu-gone")} مرة توقفت فيها عملية الرسوميات`);
+    if (n("mpv-hung"))
+      problems.push(`${n("mpv-hung")} مرة توقفت فيها نافذة MPV`);
+    const fixed = n("hud-returned") + n("hud-retired");
+    const parts = [
+      `${n("minimize")} تصغير و${n("restore")} استعادة`,
+      ...(ms.samples
+        ? [`أطول استجابة لدورة الرسم بعد الاستعادة ${ms.max} ms`]
+        : []),
+      ...(n("restore-no-frame")
+        ? [`${n("restore-no-frame")} استعادة أجابت فيها الصفحة بلا دورة رسم`]
+        : []),
+      ...(n("restore-merged") + n("restore-cancelled")
+        ? [
+            `${n("restore-merged") + n("restore-cancelled")} استعادة لم تُقَس وحدها`,
+          ]
+        : []),
+      ...(fixed ? [`${fixed} مرة أُخفيت فيها أدوات المشغل بعد الاستعادة`] : []),
+      ...problems,
+    ];
+    return {
+      status: life.hung || problems.length ? "warn" : "ok",
+      detail: life.hung ? "واجهة رِواق لا تستجيب الآن" : parts.join(" · "),
+      data: life,
     };
   });
 

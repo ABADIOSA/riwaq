@@ -63,19 +63,118 @@ const threadOf = user32.func(
 );
 const isWindow = user32.func("bool __stdcall IsWindow(void *h)");
 const isIconic = user32.func("bool __stdcall IsIconic(void *h)");
+// Whether Windows considers a window's thread hung (no message pumped for
+// five seconds). It reads a time stamp and sends no message, so it cannot
+// block on the hung thread itself (issue #162).
+const isHung = user32.func("bool __stdcall IsHungAppWindow(void *h)");
 const foreground = user32.func("void * __stdcall GetForegroundWindow()");
-const ownedBy = (h, pid) => {
+// Only for Riwaq's own MPV, only while Riwaq holds the foreground
+// (activateMpvWindow). Windows itself refuses it from a process that does
+// not hold the foreground.
+const setForeground = user32.func(
+  "bool __stdcall SetForegroundWindow(void *h)",
+);
+// The same SetWindowPos with an integer "insert after" (HWND_TOPMOST is -1,
+// HWND_NOTOPMOST -2), for lifting one of Riwaq's own dialogs (dialogTopmost).
+const order = user32.func(
+  "bool __stdcall SetWindowPos(void *h, intptr_t after, int x, int y, int w, int hgt, uint32 flags)",
+);
+// A window's class name: read from the window's own record, no message is
+// sent. "#32770" is the system dialog class (message boxes, task dialogs,
+// file choosers), the identity core/transition.mjs dialogPlan needs.
+const className = user32.func(
+  "int __stdcall GetClassNameW(void *h, void *name, int max)",
+);
+const classOf = (h) => {
+  const name = Buffer.alloc(128);
+  const n = className(h, name, 64);
+  return n > 0 ? name.toString("utf16le", 0, n * 2) : "";
+};
+const processOf = (h) => {
   const out = [0];
   threadOf(h, out);
-  return out[0] === pid;
+  return out[0];
 };
+const ownedBy = (h, pid) => processOf(h) === pid;
+
+/** A BrowserWindow's native handle (getNativeWindowHandle) as a pointer. */
+export function handleOf(buffer) {
+  if (!buffer?.length) return null;
+  return buffer.length === 8
+    ? buffer.readBigUInt64LE()
+    : BigInt(buffer.readUInt32LE());
+}
+
+/**
+ * The foreground window and the process that owns it, for main's HUD policy
+ * (core/window-life.mjs frontRole). Only read: nothing is activated, moved
+ * or hooked, and no message is sent to that window's thread.
+ */
+export function foregroundWindow() {
+  const none = { handle: null, pid: 0, owner: null, topmost: false };
+  const handle = foreground();
+  if (!handle) return { ...none, dialog: false };
+  const value = BigInt(handle);
+  if (!value) return { ...none, dialog: false };
+  const owner = getWindow(handle, 4); // GW_OWNER
+  return {
+    handle: value,
+    pid: processOf(handle),
+    owner: owner ? BigInt(owner) || null : null,
+    // WS_EX_TOPMOST
+    topmost: !!(getStyle(handle, -20) & 0x00000008),
+    // A system dialog (core/transition.mjs dialogPlan), by class only.
+    dialog: classOf(handle) === "#32770",
+  };
+}
+
+/**
+ * One of Riwaq's own windows that main lifted (core/transition.mjs
+ * dialogPlan): whether it still exists as a window of this process, and
+ * whether Windows has it in the topmost band now. Only read.
+ */
+export function dialogState(handle) {
+  if (!handle || !isWindow(handle) || processOf(handle) !== process.pid)
+    return { exists: false, topmost: false };
+  return { exists: true, topmost: !!(getStyle(handle, -20) & 0x00000008) };
+}
+
+/**
+ * Lifts one of Riwaq's own windows (a dialog holding the foreground) into
+ * the topmost band, or returns it to the normal band, without activating
+ * it or moving its owner (core/transition.mjs dialogPlan). The answer says
+ * only that Windows accepted the request: main reads the band back
+ * (dialogState) before it forgets a lowered window. Back in the
+ * normal band it lies directly below `below` (the window in front) when
+ * that window is not topmost itself, so it never covers the program in
+ * front. Posted (SWP_ASYNCWINDOWPOS): a dialog's thread is never waited on.
+ * Only ever called for a window of Riwaq's own process.
+ */
+export function dialogTopmost(handle, on, below = null) {
+  if (!handle || !isWindow(handle) || processOf(handle) !== process.pid)
+    return false;
+  // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS
+  const flags = 0x0001 | 0x0002 | 0x0010 | 0x0200 | 0x4000;
+  if (on) return !!order(handle, -1, 0, 0, 0, 0, flags);
+  const done = !!order(handle, -2, 0, 0, 0, 0, flags);
+  if (below && below !== handle && isWindow(below))
+    order(handle, below, 0, 0, 0, 0, flags);
+  return done;
+}
+
+/** Whether a window handle still names a window. */
+export const windowExists = (handle) => !!handle && !!isWindow(handle);
 
 let mpvWindow = null;
 /**
  * MPV's own top-level window for true HDR (core/player-tuning.mjs
  * separateWindow), matched by its process: MPV registers the window class
  * "mpv". Returns its client area in physical screen pixels, or null. Only
- * read here; Riwaq never moves or styles another program's window.
+ * read here; Riwaq never moves or styles another program's window. The
+ * writes to MPV's window are `presentMpvWindow` (Riwaq's own MPV, started
+ * minimised, restored or shown without activation, as `syncChild` shows
+ * the embedded one) and `activateMpvWindow` (that window brought forward
+ * only while Riwaq itself holds the foreground).
  */
 export function processWindow(pid) {
   if (!pid) return null;
@@ -104,17 +203,74 @@ export function processWindow(pid) {
     visible: !!isVisible(mpvWindow),
     minimized: !!isIconic(mpvWindow),
     focused: foreground() === mpvWindow,
+    // For core/window-life.mjs frontRole: this viewing's MPV window, by value.
+    handle: BigInt(mpvWindow),
   };
+}
+
+/**
+ * MPV's own window of this process right now, re-found and re-checked
+ * (it exists and belongs to `pid`), or null. A handle a retired MPV left
+ * behind, or one Windows gave to another window since, is never used.
+ */
+function ownedMpvWindow(pid) {
+  if (!pid || !processWindow(pid)) return null;
+  const h = mpvWindow;
+  return h && isWindow(h) && ownedBy(h, pid) ? h : null;
+}
+
+/**
+ * MPV's window as core/transition.mjs presentAction reads it:
+ * `{ visible, minimized }`, or null when this process has none yet.
+ */
+export function mpvWindowState(pid) {
+  const h = ownedMpvWindow(pid);
+  if (!h) return null;
+  return { visible: !!isVisible(h), minimized: !!isIconic(h) };
+}
+
+/**
+ * Presents a separate viewing's MPV window without activating it (0.58
+ * round 6, core/transition.mjs presentAction): "restore" a minimised one
+ * with SW_SHOWNOACTIVATE (to its full screen place, which MPV set before
+ * minimising it), or "show" a hidden one with SW_SHOWNA. The window's state
+ * is read again right before the call, so a window that changed meanwhile
+ * (the viewer restored it, MPV showed it) is left alone. Posted
+ * (ShowWindowAsync): MPV's thread is never waited on. Returns "queued",
+ * "unchanged" (no longer in the state the action is for) or "missing".
+ */
+export function presentMpvWindow(pid, action) {
+  const h = ownedMpvWindow(pid);
+  if (!h) return "missing";
+  if (action === "restore") {
+    if (!isIconic(h)) return "unchanged";
+    return showAsync(h, 4) ? "queued" : "unchanged"; // SW_SHOWNOACTIVATE
+  }
+  if (action === "show") {
+    if (isVisible(h) || isIconic(h)) return "unchanged";
+    return showAsync(h, 8) ? "queued" : "unchanged"; // SW_SHOWNA
+  }
+  return "unchanged";
+}
+
+/**
+ * Brings Riwaq's own MPV window (this process, shown, not minimised) to the
+ * foreground. Called only when core/transition.mjs mpvMayActivate allows it
+ * from a foreground read made right before; Windows refuses it in any case
+ * unless Riwaq's process holds the foreground. The result is read back
+ * from Windows: "activated", "refused" or "missing".
+ */
+export function activateMpvWindow(pid) {
+  const h = ownedMpvWindow(pid);
+  if (!h || !isVisible(h) || isIconic(h)) return "missing";
+  setForeground(h);
+  return foreground() === h ? "activated" : "refused";
 }
 
 export class VideoHost {
   constructor(window) {
     this.window = window;
-    const native = window.getNativeWindowHandle();
-    this.parent =
-      native.length === 8
-        ? native.readBigUInt64LE()
-        : BigInt(native.readUInt32LE());
+    this.parent = handleOf(window.getNativeWindowHandle());
     setStyle(this.parent, -16, getStyle(this.parent, -16) | 0x02000000);
     // WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, hidden until React reports layout.
     this.handle = createWindow(
@@ -222,6 +378,22 @@ export class VideoHost {
       return { ...fix, from: { width: size.right, height: size.bottom } };
     }
     return null;
+  }
+  /**
+   * Whether MPV's window inside the surface is hung (core/window-life.mjs
+   * MpvHangProbe, a diagnostic). Only a window of the given MPV process
+   * counts: a window a retired MPV left behind, or any other, is not
+   * judged, and without a process nothing is.
+   */
+  childHung(pid) {
+    if (!this.handle || !pid) return false;
+    for (
+      let child = getWindow(this.handle, 5), i = 0;
+      child && i < 4;
+      child = getWindow(child, 2), i++
+    )
+      if (ownedBy(child, pid) && isHung(child)) return true;
+    return false;
   }
   hide() {
     if (this.handle) show(this.handle, 0);

@@ -67,3 +67,18 @@ All of these, measured, not one:
 5. Arabic layouts, accessibility and the web edition kept, or an explicit decision about each.
 
 Until then, visual work continues in the current stack, measured as above.
+
+## Addendum, 0.58 (2026-12-01): Cinamix measurements
+
+Issue #161 asked for a separate Flutter + Rust prototype. It was built as **Cinamix**, an independent repository that is not part of Riwaq or its PR, and measured on the same Linux machine and workload as Riwaq's web edition. It runs Riwaq's 100 × 60 Home at 1440 × 900, scrolled at 1,600 px/s. The figures below are medians of 5 release-build runs. There is no GPU: Flutter runs Impeller on Mesa llvmpipe, and Chromium uses software compositing.
+
+| Result | Riwaq (web edition) | Cinamix (Flutter 3.50) |
+| --- | --- | --- |
+| Frames delivered while scrolling | ~1,564–1,576 of ~1,575 (headful on Xvfb / headless) | 180 of 945 with glass; 340 with Solid |
+| Raster time per frame | — | 87 ms with glass; 43 ms with Solid (the glass sidebar's blur over moving content doubles it) |
+| Memory | 683 MB idle (all Chromium processes, headless) | 408 MB idle (one process) |
+| Startup | First poster at 0.72 s (100 catalogs over a local addon) | First frame and interactive at 0.29 s (synthetic local data) |
+
+The source filters' speed-up was mostly algorithmic: Riwaq's own JavaScript with each source read once into 32-bit masks ran in 1.7 ms against 135 ms as shipped, and Rust ran in 0.86 ms. The features are not equal (Cinamix has no addons, artwork or accounts), and nothing ran on a Windows GPU.
+
+Conclusion for #158: the measurements give no reason to adopt Flutter for the glass. They confirm Riwaq's rule against blur over moving content. The Flutter request stays open for the owner's decision. Full report: Cinamix's `Cinamix-Prototype-Benchmark-AR.md`.

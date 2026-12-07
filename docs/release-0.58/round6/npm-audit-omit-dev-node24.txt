@@ -1,0 +1,23 @@
+# npm audit report
+
+ip  *
+Severity: high
+ip SSRF improper categorization in isPublic - https://github.com/advisories/GHSA-2p57-rm9w-gvfp
+fix available via `npm audit fix --force`
+Will install webtorrent@0.7.3, which is a breaking change
+node_modules/ip
+  bittorrent-tracker  >=1.0.0
+  Depends on vulnerable versions of ip
+  node_modules/bittorrent-tracker
+    torrent-discovery  *
+    Depends on vulnerable versions of bittorrent-tracker
+    node_modules/torrent-discovery
+      webtorrent  >=0.8.0
+      Depends on vulnerable versions of torrent-discovery
+      node_modules/webtorrent
+
+4 high severity vulnerabilities
+
+To address all issues (including breaking changes), run:
+  npm audit fix --force
+exit=1

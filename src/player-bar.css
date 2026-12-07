@@ -59,11 +59,11 @@ button.time-counter {
   outline-offset: 2px;
 }
 .chapter-now {
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0.78;
+  display: inline-flex;
+  align-items: center;
+  max-width: 260px;
+  min-width: 0;
+  font: inherit;
   font-size: 12px;
 }
 .hud-live,
@@ -92,47 +92,222 @@ button.time-counter {
   height: 8px;
 }
 
-/* The chapters under the timeline, each as wide as it lasts. */
-.chapter-strip {
-  display: flex;
-  gap: 3px;
-  margin-top: 7px;
+/* The time and chapter under the pointer on the timeline (issue #163):
+   the time, then the chapter's name to its right, under the preview. A
+   long name ends in an ellipsis; its tooltip holds the whole of it. */
+.seek-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 280px;
+  font-weight: 600;
 }
-.chapter-strip .chapter {
-  flex-basis: 0;
+.seek-label-time {
+  font-variant-numeric: tabular-nums;
+}
+.seek-label-chapter {
   min-width: 0;
-  display: block !important;
-  padding: 4px 4px 0 !important;
-  border: 0;
-  border-top: 2px solid #ffffff3d !important;
-  border-radius: 0 !important;
-  background: none !important;
-  color: #ffffffa8;
-  font-size: 11px;
-  line-height: 1.35;
-  text-align: center;
+  max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
+  font-weight: 500;
+  color: #e4e4e7;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid #ffffff40;
 }
-.chapter-strip .chapter span {
-  display: block;
+.theater-seek-label {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: #000000d0;
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* The playing chapter beside the counter, a button that opens the list
+   (issue #163). The list opens above the bar, at the button's start. */
+.chapter-control {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+.chapter-now-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.chapter-strip .chapter:hover,
-.chapter-strip .chapter:focus-visible {
-  color: #fff;
-  border-top-color: #ffffffa0 !important;
+.chapter-now svg {
+  flex: none;
+  opacity: 0.72;
+  transition: transform var(--motion-press, 150ms) var(--ease-out, ease);
 }
-.chapter-strip .chapter.playing {
-  color: #fff;
-  border-top-color: var(--hud-accent, var(--accent)) !important;
+.chapter-control.open .chapter-now svg {
+  transform: rotate(180deg);
 }
-.chapter-strip .chapter:focus-visible {
+.chapter-menu {
+  position: absolute;
+  /* Clear of the timeline above the bar, so the playing position stays in
+     sight while choosing. */
+  bottom: calc(100% + 26px);
+  inset-inline-start: 0;
+  z-index: 120;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(420px, 56vh);
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 14px;
+  background: #0f1318;
+  border: 1px solid #ffffff26;
+  box-shadow: 0 18px 50px #000a;
+  color: #f4f4f5;
+  font-size: 13.5px;
+  text-align: var(--align-start, start);
+  animation: chapter-menu-in var(--motion-press, 150ms) var(--ease-out, ease);
+}
+@keyframes chapter-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.hud-stage.reduced-motion .chapter-menu,
+.hud-stage.reduced-motion .chapter-now svg {
+  animation: none;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chapter-menu,
+  .chapter-now svg {
+    animation: none;
+    transition: none;
+  }
+}
+.chapter-menu-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  padding: 6px 10px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #a1a1aa;
+}
+.chapter-menu-heading small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.chapter-menu-list {
+  display: grid;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff40 transparent;
+}
+.chapter-menu-list button,
+.hud-stage .chapter-menu-list button {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: var(--align-start, start);
+  cursor: pointer;
+}
+.chapter-menu-list button:hover,
+.hud-stage .chapter-menu-list button:hover {
+  background: #ffffff14;
+}
+.chapter-menu-list button:focus-visible {
+  background: #ffffff1f;
   outline: 2px solid var(--hud-accent, var(--accent));
-  outline-offset: 1px;
+  outline-offset: -2px;
+}
+.chapter-menu-time {
+  min-width: 5ch;
+  color: #a1a1aa;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.chapter-menu-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The playing chapter: tinted, an accent bar at its start, its time in the
+   accent, and "now". */
+.chapter-menu-list button.is-current,
+.hud-stage .chapter-menu-list button.is-current {
+  background: color-mix(
+    in srgb,
+    var(--hud-accent, var(--accent)) 18%,
+    transparent
+  );
+  font-weight: 600;
+}
+.chapter-menu-list button.is-current::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 2px;
+  inset-block: 9px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--hud-accent, var(--accent));
+}
+.chapter-menu-list button.is-current .chapter-menu-time {
+  color: var(--hud-accent, var(--accent));
+}
+.chapter-menu-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--hud-accent, var(--accent));
+}
+@media (forced-colors: active) {
+  .chapter-menu {
+    background: Canvas;
+    border-color: CanvasText;
+    color: CanvasText;
+    box-shadow: none;
+  }
+  .chapter-menu-list button.is-current {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .chapter-menu-list button.is-current::before {
+    background: HighlightText;
+  }
+  .chapter-menu-list button:focus-visible {
+    outline-color: Highlight;
+  }
+  .chapter-menu-time,
+  .chapter-menu-heading,
+  .chapter-menu-now {
+    color: inherit;
+  }
 }
 
 /* A volume key or the wheel (issue #147): a small round level in the
@@ -199,6 +374,15 @@ button.time-counter {
   --bar-chip-fill-main: rgb(255 255 255 / 0.16);
   --bar-chip-edge: rgb(255 255 255 / 0.15);
   --bar-chip-edge-hover: rgb(255 255 255 / 0.3);
+  /* 0.58 (#158): the top edge catches the light, the foot is in shade, as
+     on the app's glass controls (src/glass.css --glass-edges). */
+  --bar-chip-edges: rgb(255 255 255 / 0.24) var(--bar-chip-edge)
+    rgb(255 255 255 / 0.08);
+  --bar-chip-edges-hover: rgb(255 255 255 / 0.42) var(--bar-chip-edge-hover)
+    rgb(255 255 255 / 0.16);
+  /* Pressed: the lip goes out and the chip sinks. */
+  --bar-chip-shadow-press:
+    inset 0 2px 5px rgb(0 0 0 / 0.38), 0 1px 1px rgb(0 0 0 / 0.3);
   --bar-chip-sheen: linear-gradient(
     180deg,
     rgb(255 255 255 / 0.09),
@@ -239,6 +423,7 @@ button.time-counter {
   padding: 0 9px;
   margin: 0;
   border: 1px solid var(--bar-chip-edge);
+  border-color: var(--bar-chip-edges);
   border-radius: var(--bar-chip-radius);
   background: var(--bar-chip-sheen), var(--bar-chip-fill);
   box-shadow: var(--bar-chip-shadow);
@@ -247,6 +432,7 @@ button.time-counter {
   transition:
     background-color var(--motion-fast, 120ms) ease,
     border-color var(--motion-fast, 120ms) ease,
+    box-shadow var(--motion-press, 150ms) ease,
     transform var(--motion-press, 150ms) ease;
 }
 /* The picture-mode and quick-choice buttons share one group: the group
@@ -275,41 +461,72 @@ button.time-counter {
   border-color: rgb(255 255 255 / 0.22);
   padding: 0 10px;
 }
+/* One set of states for every chip that can be pressed (0.58, #158): the
+   buttons, the picture and speed choices, the counter and the chapter. */
 .hud-actions .hud-group > button:hover:not(:disabled),
 .hud-actions .playback-choice > button:hover:not(:disabled),
 .hud-actions .playback-choices > button:hover:not(:disabled),
+.hud-actions .time-counter:hover,
+.hud-actions .chapter-now:hover,
 .hud-actions .volume-group:hover,
 .hud-actions .volume-group.open,
 .app .theater-actions .button-row > .icon-button:hover:not(:disabled),
 .app .theater-actions .playback-choice > button:hover:not(:disabled),
 .app .theater-actions .playback-choices > button:hover:not(:disabled),
+.app .theater-actions button.time-counter:hover,
+.app .theater-actions .chapter-now:hover,
 .app .theater-actions .volume-group:hover,
 .app .theater-actions .volume-group.open {
   background: var(--bar-chip-sheen), var(--bar-chip-fill-hover);
-  border-color: var(--bar-chip-edge-hover);
+  border-color: var(--bar-chip-edges-hover);
   box-shadow: var(--bar-chip-shadow);
   color: #fff;
   transform: none;
 }
 .hud-actions .hud-group > button:active:not(:disabled),
-.app .theater-actions .button-row > .icon-button:active:not(:disabled) {
+.hud-actions .playback-choice > button:active:not(:disabled),
+.hud-actions .playback-choices > button:active:not(:disabled),
+.hud-actions .time-counter:active,
+.hud-actions .chapter-now:active,
+.app .theater-actions .button-row > .icon-button:active:not(:disabled),
+.app .theater-actions .playback-choice > button:active:not(:disabled),
+.app .theater-actions .playback-choices > button:active:not(:disabled),
+.app .theater-actions button.time-counter:active,
+.app .theater-actions .chapter-now:active {
   transform: scale(0.96);
+  box-shadow: var(--bar-chip-shadow-press);
 }
-/* A toggle that is on (a panel open, A/B repeat, the sleep timer). */
+/* A toggle that is on (a panel open, A/B repeat, the sleep timer, an open
+   list): lit by the accent, as chosen glass is in the app (src/glass.css):
+   an accent lip, the accent gathered at its foot and a faint glow. */
 .hud-actions .hud-group > button.on,
 .hud-actions .hud-group > button[aria-pressed="true"],
 .hud-actions .playback-choice > button[aria-expanded="true"],
+.hud-actions .chapter-now[aria-expanded="true"],
 .app .theater-actions .button-row > .icon-button.on,
-.app .theater-actions .playback-choice > button[aria-expanded="true"] {
+.app .theater-actions .playback-choice > button[aria-expanded="true"],
+.app .theater-actions .chapter-now[aria-expanded="true"] {
   border-color: color-mix(in srgb, var(--hud-accent, var(--accent)) 72%, #fff);
   color: var(--hud-accent, var(--accent));
+  box-shadow:
+    inset 0 1px 0
+      color-mix(in srgb, var(--hud-accent, var(--accent)) 55%, transparent),
+    inset 0 -8px 12px -10px
+      color-mix(in srgb, var(--hud-accent, var(--accent)) 45%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.3),
+    0 4px 14px
+      color-mix(in srgb, var(--hud-accent, var(--accent)) 18%, transparent);
 }
 .hud-actions .hud-group > button:focus-visible,
 .hud-actions .playback-choice > button:focus-visible,
 .hud-actions .playback-choices > button:focus-visible,
 .hud-actions .time-counter:focus-visible,
+.hud-actions .chapter-now:focus-visible,
 .app .theater-actions .button-row > .icon-button:focus-visible,
-.app .theater-actions .time-counter:focus-visible {
+.app .theater-actions .playback-choice > button:focus-visible,
+.app .theater-actions .playback-choices > button:focus-visible,
+.app .theater-actions .time-counter:focus-visible,
+.app .theater-actions .chapter-now:focus-visible {
   outline: 2px solid var(--hud-accent, var(--accent));
   outline-offset: 2px;
 }
@@ -357,12 +574,18 @@ button.time-counter {
 }
 .hud-actions .chapter-now,
 .app .theater-actions .chapter-now {
-  display: inline-block;
-  max-width: 240px;
+  gap: 6px;
+  max-width: 260px;
   padding: 0 11px;
-  line-height: calc(var(--bar-chip-size) - 2px);
   opacity: 1;
   color: #d4d4d8;
+  cursor: pointer;
+}
+.hud-actions .chapter-now:hover,
+.hud-actions .chapter-now[aria-expanded="true"],
+.app .theater-actions .chapter-now:hover,
+.app .theater-actions .chapter-now[aria-expanded="true"] {
+  color: #fff;
 }
 /* The mini player keeps its smaller buttons, in the same chips. */
 .mini-theater {
@@ -385,11 +608,19 @@ button.time-counter {
 .forced-colors
   :is(
     .hud-actions .hud-group > button,
+    .hud-actions .playback-choice > button,
+    .hud-actions .playback-choices > button,
     .hud-actions .volume-group,
     .hud-actions .time-counter,
     .hud-actions .player-ends,
+    .hud-actions .chapter-now,
     .app .theater-actions .button-row > .icon-button,
+    .app .theater-actions .playback-choice > button,
+    .app .theater-actions .playback-choices > button,
     .app .theater-actions .volume-group,
+    .app .theater-actions .time-counter,
+    .app .theater-actions .player-ends,
+    .app .theater-actions .chapter-now,
     .volume-osd
   ) {
   border: 1px solid CanvasText;
@@ -401,10 +632,19 @@ button.time-counter {
   .volume-fold,
   .volume-osd,
   .hud-actions .hud-group > button,
-  .app .theater-actions .button-row > .icon-button {
+  .hud-actions .playback-choice > button,
+  .hud-actions .time-counter,
+  .hud-actions .chapter-now,
+  .app .theater-actions .button-row > .icon-button,
+  .app .theater-actions .playback-choice > button,
+  .app .theater-actions .time-counter,
+  .app .theater-actions .chapter-now {
     transition: none;
     animation: none;
   }
+}
+.hud-stage.reduced-motion .hud-actions :is(button, .volume-group) {
+  transition: none;
 }
 
 /* The theater's round level (issue #147, PR #155 review): in the controls

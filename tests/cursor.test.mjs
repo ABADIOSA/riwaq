@@ -92,7 +92,7 @@ test("the HUD reports its idle state and main releases the pointer", () => {
     "utf8",
   );
   assert.match(hud, /call\("hudIdle"/);
-  for (const where of ["function closeHud", 'hud.on("closed"', "will-quit"]) {
+  for (const where of ["function closeHud", 'own.on("closed"', "will-quit"]) {
     const at = main.indexOf(where);
     assert.ok(at > 0, where);
     assert.ok(

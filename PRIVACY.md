@@ -1,6 +1,6 @@
 # Riwaq Privacy Policy
 
-**Version 1.3 · Effective 21 November 2026** · [النسخة العربية](PRIVACY.ar.md)
+**Version 1.5 · Effective 3 December 2026** · [النسخة العربية](PRIVACY.ar.md)
 
 This policy explains what information the Riwaq app handles, where it goes and what you can do about it. It describes the Riwaq desktop app for Windows, the Riwaq web edition and the optional Riwaq account service, as they exist in the version of the code published alongside this file.
 
@@ -40,12 +40,16 @@ Unless you turn on a feature that sends it somewhere (sections 4 and 5), the fol
 | Subtitle files you save from the player menu | Where you choose in the Save dialog; Riwaq keeps no record of them. The file is fetched from the same addon address the player uses, or copied from a subtitle file you opened |
 | Pictures you choose from your computer for a collection or folder (cover, moving GIF, backdrop, logo) | A copy in Riwaq's folder (`collection-art`), named by a random ID; in the web edition, your browser's IndexedDB. Never in backups, the account or a Nuvio export |
 | Error log for the diagnostic report | Memory only, cleared when the app closes |
+| Window events for the diagnostic report (minimise, restore, sleep, lock, redraw timing and failures): event names, timestamps, durations, counts and short reason codes | On Windows, the last 40 events, plus aggregate counts and recent timings, are kept in memory until the app closes. If you copy or save a diagnostic report, it includes a summary of these events |
+| Player-controls activity for the diagnostic report (desktop): passive counts of pointer presses and releases, clicks and key presses received by Riwaq's controls over the picture, the time since the last press, whether the controls were visible and focused, and whether their last frame callback ran. Recent playback window transitions use timestamps, short status codes, flags and counts. The input counters contain no key names, typed text or pointer positions | Memory only until the app closes. Riwaq keeps up to 80 recent transition entries and includes up to 30 of them, the totals and the latest input summary if you copy or save a diagnostic report |
 
 **Encryption on the device.** On Windows, Riwaq's state is encrypted with Electron `safeStorage`, which uses Windows DPAPI tied to your Windows account; Riwaq refuses to store it unencrypted. In the web edition, state is sealed with AES-256-GCM under a non-extractable WebCrypto key kept in your browser's IndexedDB; a browser that cannot do this keeps nothing. Downloads, screenshots and caches are ordinary files protected by your operating system's file permissions, not by Riwaq's encryption.
 
 **Backups** are files you export yourself. They are always encrypted with a passphrase you choose, exclude keys and sign-ins unless you tick the option to include them, and never include downloads, local music paths or machine-specific paths.
 
 **Diagnostic report.** Settings → System & diagnostics can build a report about the app's health. It is generated on your device, has addresses reduced to host names and keys, tokens and e-mail addresses removed, and is only shared if you copy or save it yourself.
+
+**Optional verification traces.** Both are off by default. On Windows, setting `RIWAQ_INPUT_TRACE=1` counts selected native button, pointer and activation messages for Riwaq's own player-controls window in memory. It records no key names, typed text, pointer positions or other apps' content and uses no global input hooks. Setting `RIWAQ_EXIT_TRACE=1` writes a bounded record of the most recent traced run to `logs/exit-trace.json` in Riwaq's local data folder. It contains the app version, times, fixed close and session event codes, and counts, with no media titles, account data, credentials or paths. When enabled, these traces can appear in a diagnostic report you copy or save. Riwaq sends neither trace automatically.
 
 ## 4. Information sent to Riwaq's own service (optional)
 

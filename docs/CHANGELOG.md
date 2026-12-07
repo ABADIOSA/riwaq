@@ -1,5 +1,45 @@
 # سجل رِواق — Riwaq changelog
 
+## رِواق 0.58.0 · تجريبي / Beta — استعادة النافذة وفصول أوضح · Window Restore and Clearer Chapters
+
+### الجديد
+
+- **خط اسم رِواق** (#159) يظهر الاسم بجوار الشعار بالعربية والإنجليزية بخط سينمائي مضمّن يعمل دون اتصال.
+
+- **بعد التصغير** (#162) يحسّن رِواق إعادة إظهار أدوات المشغّل عند الاستعادة ويغلق نافذتها إذا انتهت المشاهدة أثناء التصغير. يبدأ MPV مصغّرًا، ويتحقق رِواق من النافذة الأمامية قبل طلب تنشيط المشغّل.
+- **تعافي الواجهة والمشغّل** (#162) إذا تعطلت الواجهة، يحاول رِواق تحميلها مجددًا حتى ثلاث مرات خلال خمس دقائق. عند استمرار التعليق، يتيح سؤال التعافي الانتظار أو إعادة تحميل الواجهة. يسجّل رِواق مؤشرات تعليق MPV للتشخيص ويتيح الاستعادة عبر F8. عند إعادة تشغيل المشاهدة يدويًا، يحتفظ بموضعها وحالة الإيقاف المؤقت والسرعة ومستوى الصوت والكتم والمسارات والتأخير.
+- **«الاستجابة بعد التصغير»** في التشخيص الكامل تعرض أحداث النافذة ومؤشرات الأعطال وزمن أول دورة للرسم بعد الاستعادة.
+- **الفصول** (#163): أُزيل شريط أسماء الفصول تحت شريط التقديم وبقيت فواصلها عليه. عند المرور على الشريط يظهر اسم الفصل يمين الوقت تحت المعاينة، ومعها أو بدونها. اسم الفصل الحالي زر يفتح قائمة كل الفصول (وقت البداية ثم الاسم، والحالي مميَّز)، تفتح على الفصل الحالي وتعمل بالأسهم وHome وEnd وPage Up/Down وEnter وEscape، والنقرة التي تغلقها لا توقف التشغيل.
+- تشرح [سياسة الخصوصية 1.5](../PRIVACY.ar.md) العدّادات المحلية لاستجابة أدوات المشغّل وسجلّ انتقالات النافذة المحدود. التتبّع الاختياري معطّل افتراضيًا، ومشاركة تقرير التشخيص طوعية.
+- **الزجاج** (#158): الأزرار والاختيارات بحافة علوية يلمسها الضوء وأسفل أغمق كسماكة الزجاج، والقوائم والنوافذ بحافة لامعة تخفت نزولًا على الجانبين. كل أزرار شريط المشغل (ومنها زر الفصل والسرعة وملاءمة الصورة والعداد) بحالات واحدة للمرور والضغط والاختيار والتركيز، وقوائم المشغل الثلاث بسطح زجاجي واحد. «مصمت» وتقليل الشفافية والألوان الإجبارية كما هي.
+
+### What's new
+
+- **Riwaq wordmark** (#159) The name beside the mark has a cinematic Arabic and English typeface bundled for offline use.
+
+- **After a minimise** (#162) Riwaq improves how its controls return on restore and closes their window when playback ends while minimised. MPV starts minimised, and Riwaq checks the foreground window before requesting player activation.
+- **Interface and player recovery** (#162) If the interface crashes, Riwaq tries to reload it up to three times in five minutes. If it remains unresponsive, the recovery prompt offers Wait or Reload. Riwaq records signs of an MPV hang for diagnosis and offers recovery through F8. A manual playback restart preserves position, pause state, speed, volume, mute, tracks and delays.
+- **"Responsiveness after minimising"** in the full diagnostic shows window events, failure indicators and the first frame-callback time after restore.
+- **Chapters** (#163): the strip of chapter names under the timeline is gone; the dividers on the timeline stay. Hovering the timeline shows the chapter's name right of the time, under the preview, with or without one. The current chapter's name is a button that opens every chapter (start time, then name, the current one marked), opened on the current chapter, with arrows, Home, End, Page Up/Down, Enter and Escape; the click that closes it never pauses.
+- [Privacy policy 1.5](../PRIVACY.md) describes local player-control input counters and the bounded window transition history. Optional tracing is off by default. Sharing the diagnostic report is voluntary.
+- **Glass** (#158): buttons and choices have a top edge that catches the light and a darker foot, like a slab's thickness; menus and dialogs a bright rim fading down their sides. Every player bar control (the chapter button, speed, picture fit and the counter among them) shares one set of hover, pressed, chosen and focus states, and the player's three menus share one glass surface. Solid, reduced transparency and forced colours as before.
+
+### حدود معروفة · Known limits
+
+يحسّن هذا الإصدار التجريبي التصغير والاستعادة وأدوات التشغيل والتعافي في ويندوز. أُجّلت اختبارات التصغير المطوّل والتحقّق بعد السكون أو قفل الشاشة. سبق أن فقدت الواجهة الاستجابة للإدخال بعد بقائها مصغّرة مدة طويلة. لم يُحسم سبب المشكلة أو حلّها. إذا تكرّرت معك، أبلغنا عبر [قضية GitHub رقم 162](https://github.com/ABADIOSA/riwaq/issues/162).
+
+إذا رغبت في الإبلاغ، اذكر إصدار رِواق وإصدار ويندوز، والمدة التقريبية للتصغير، وما إذا كان الفيديو يعمل أو كان متوقفًا مؤقتًا، وما إذا كان المشغّل مضمّنًا أو في نافذة HDR منفصلة، وما إذا استعدت رِواق بعد السكون أو القفل، وهل عملت النقرة الأولى وهل أعاد F8 أدوات التحكّم. يمكنك إرفاق تقرير تشخيص بعد تنقيحه. احذف بيانات الدخول وسجلّ المشاهدة وأي معلومات شخصية من البلاغ والمرفقات.
+
+This Beta improves minimise and restore behaviour, native playback controls and recovery on Windows. Extended testing while minimised and qualification after sleep or screen lock were deferred. A previously observed loss of input after a long period minimised remains unresolved, and its cause is unconfirmed. Please report any recurrence through [GitHub issue #162](https://github.com/ABADIOSA/riwaq/issues/162).
+
+If you choose to report it, include your Riwaq and Windows versions, the approximate time minimised, whether playback was active or paused, whether it used embedded playback or separate HDR mode, whether Riwaq was restored after sleep or screen lock, whether the first click worked, and whether F8 restored the controls. A sanitised diagnostic report is optional. Remove account credentials, viewing history and personal information from the report and attachments.
+
+### التحقق · Verification
+
+يبيّن [سجل التحقّق](../VERIFICATION.md) الفحوص التي أُجريت وحدودها.
+
+See the [verification record](../VERIFICATION.md) and the [independent review](Riwaq-v0.58.0-Codex-Independent-Review-AR.md) for the tests and their limits.
+
 ## رِواق 0.57.0 · تجريبي / Beta — زجاج أوضح، وشعار رِواق، وترجمة واحدة · Clearer Glass, Riwaq's Own Mark, and One Subtitle at a Time
 
 ### الجديد

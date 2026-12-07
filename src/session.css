@@ -108,10 +108,23 @@
   padding: 0;
   text-align: start;
 }
+@font-face {
+  font-family: "Riwaq Wordmark";
+  src: url("./fonts/riwaq-wordmark.woff2?no-inline") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  unicode-range:
+    U+0052, U+0061, U+0069, U+0071, U+0077, U+0627, U+0631, U+0642, U+0648,
+    U+0650;
+}
 .riwaq-brand-name {
+  font-family: "Riwaq Wordmark", "Segoe UI", Tahoma, sans-serif;
   font-size: 25px;
-  line-height: 1;
-  font-weight: 800;
+  line-height: 1.24;
+  font-weight: 700;
+  letter-spacing: normal;
+  overflow: visible;
   white-space: nowrap;
 }
 .riwaq-wordmark .riwaq-brand-name {

@@ -33,10 +33,10 @@ import { startLine } from "../../core/torrent-engine.mjs";
 import { hudKey, pointerFocus, quietBinding } from "../../core/hotkeys.mjs";
 import { useInterfaceLanguage } from "../lib/language.js";
 import {
-  ChapterNow,
-  ChapterStrip,
+  ChapterMenu,
   ChapterTicks,
   EndsAt,
+  SeekLabel,
   TimeCounter,
   VolumeControl,
   VolumeOsd,
@@ -44,6 +44,7 @@ import {
   useVolumeOsd,
 } from "./PlayerBar.jsx";
 import { useSpaceHold } from "../lib/use-space-hold.js";
+import { inputReport, installInputProbe } from "../lib/input-probe.js";
 
 // Controls fade after the pointer has been still this long, and the pointer
 // hides with them. Paused playback and an open panel keep them up.
@@ -84,6 +85,8 @@ export default function Hud() {
   const [awake, setAwake] = useState(true);
   const [dock, setDock] = useState(null);
   const [quick, setQuick] = useState(null);
+  // The chapter list beside the counter (issue #163).
+  const [chapterMenu, setChapterMenu] = useState(false);
   // The right-click menu ({x, y}), drawn here (src/components/PlayerMenu.jsx).
   const [menu, setMenu] = useState(null);
   const menuClosed = useRef(0);
@@ -321,17 +324,21 @@ export default function Hud() {
     !!dock ||
     !!menu ||
     !!quick ||
+    chapterMenu ||
     sleepMenu ||
     shaderMenu ||
     player.loading;
   const series = player.mediaType === "series";
   // Main hides the pointer itself (CSS cursor alone does not in this window).
   useEffect(() => {
+    // What this page itself receives, for the diagnostic (counts only).
+    installInputProbe();
     const report = () =>
       call("hudIdle", {
         idle: !!player.active && !shown,
         active: !!player.active,
         videoId: player.videoId,
+        input: inputReport(),
       }).catch(() => {});
     report();
     if (!player.active) return;
@@ -383,10 +390,11 @@ export default function Hud() {
   };
   const onStageDown = (e) => {
     if (e.button !== 0 || e.target !== e.currentTarget) return;
-    if (dock || quick || sleepMenu || shaderMenu) {
+    if (dock || quick || chapterMenu || sleepMenu || shaderMenu) {
       menuClosed.current = Date.now();
       setDock(null);
       setQuick(null);
+      setChapterMenu(false);
       setSleepMenu(false);
       setShaderMenu(false);
       return;
@@ -429,6 +437,7 @@ export default function Hud() {
     if (
       menu ||
       quick ||
+      chapterMenu ||
       sleepMenu ||
       shaderMenu ||
       Date.now() - menuClosed.current < 400
@@ -452,6 +461,7 @@ export default function Hud() {
       menu ||
       dock ||
       quick ||
+      chapterMenu ||
       sleepMenu ||
       shaderMenu ||
       Date.now() - menuClosed.current < 400
@@ -466,6 +476,7 @@ export default function Hud() {
       dock ||
       menu ||
       quick ||
+      chapterMenu ||
       sleepMenu ||
       shaderMenu ||
       !e.deltaY
@@ -894,21 +905,25 @@ export default function Hud() {
                 )}
               </span>
             )}
+            {/* The time under the pointer and, to its right, its chapter
+                (issue #163), under the preview, with or without one. */}
             {seekHover && (
-              <b className="hud-seek-time" style={{ left: seekHover.x }}>
-                {clockTime(seekHover.t)}
-              </b>
+              <SeekLabel
+                time={seekHover.t}
+                marks={chapters}
+                className="hud-seek-time"
+                style={{
+                  left: chapters.length
+                    ? Math.max(
+                        100,
+                        Math.min((seekHover.w || 0) - 100, seekHover.x),
+                      )
+                    : seekHover.x,
+                }}
+              />
             )}
           </div>
         </div>
-        {shows("seek") && (
-          <ChapterStrip
-            marks={chapters}
-            position={player.position}
-            duration={player.duration}
-            onSeek={(at) => command("seek", at)}
-          />
-        )}
         <div className="hud-actions">
           <div className="hud-group">
             <button
@@ -980,7 +995,19 @@ export default function Hud() {
               />
             )}
             <TimeCounter player={player} className="hud-time" />
-            <ChapterNow marks={chapters} position={player.position} />
+            {shows("seek") && (
+              <ChapterMenu
+                marks={chapters}
+                position={player.position}
+                videoId={player.videoId}
+                open={chapterMenu}
+                onOpenChange={setChapterMenu}
+                onSeek={(at) => command("seek", at)}
+                onDismiss={() => {
+                  menuClosed.current = Date.now();
+                }}
+              />
+            )}
           </div>
           <div className="hud-group">
             {shows("ends") && <EndsAt player={player} className="hud-ends" />}

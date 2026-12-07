@@ -1,0 +1,30 @@
+# Round 7 remediation verification matrix, Linux container (no Windows)
+# Node v24.22.3 / npm 11.19.1 (/opt/node24)
+
+npm ci, npm test, npm run build and npm run build:web on 472a806367fade768beebfbbc2b7a2d86f249b06; npm run check on efd9a37a46d27db692ce70d1f388decf3d63b00c (prettier on one test). No file under core/, electron/, src/ or web/ changed after 257e8c7.
+Chromium suites on that build, in order:
+
+npm-ci exit=0
+npm-test exit=0: ℹ tests 1609 ℹ pass 1608 ℹ fail 0 ℹ skipped 1 
+npm-check exit=0 (after prettier on tests/hud-lifecycle.test.mjs): All matched files use Prettier code style!
+npm-build exit=0
+npm-build-web exit=0
+chromium: test-ui-chapters exit 0 26s
+chromium: test-hud-keys exit 0 7s
+chromium: test-ui-feedback exit 0 85s
+chromium: test-ui-brand-glass exit 0 51s
+chromium: test-ui-browse exit 0 59s
+chromium: test-ui-beta exit 0 64s
+chromium: test-ui-nav-top exit 0 59s
+chromium: test-web exit 0 61s
+chromium: test-ui-overhaul exit 0 36s: 17/17 passed
+chromium: test-ui-review155 exit 0 99s: 20/20 passed
+chromium: test-ui-review155-round2 exit 0 58s: 16/16 passed
+chromium: test-web-durability exit 0 12s: 35/35 passed (Chromium 158.0.8127.88)
+chromium: test-downloads-quality exit 1 0s: Error: Cannot find module '/opt/node24/lib/node_modules/playwright' (environment path, the suite never started)
+chromium: test-downloads-quality rerun with RIWAQ_PLAYWRIGHT=/opt/node-tools/node_modules/playwright exit 0 7s: 46 PASS, 0 FAIL
+chromium: test-smoke-ui exit 0 5s: passed true, 8 stages passed
+
+Rerun on 6a42b2a (same code as 52f7c5d):
+npm-test exit=0: ℹ tests 1609 ℹ pass 1608 ℹ fail 0 ℹ skipped 1
+npm-check exit=0
