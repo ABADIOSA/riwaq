@@ -56,6 +56,10 @@ const KINDS = new Set([
   "dialog-lift",
   "dialog-lower",
   "stop",
+  // Riwaq's main window minimised, restored, activated (focus) or
+  // deactivated (blur), with who Win32 says is in front at that moment
+  // (round 7 review, scenario 3).
+  "window",
 ]);
 const WORDS = ["mode", "origin", "front", "reason", "result"];
 const NUMBERS = ["hud", "view", "ms", "count"];
@@ -149,23 +153,27 @@ export function runPlacement(gate, env) {
   if (!gate.current(token)) return { plan, superseded: true };
   if (!plan.show) {
     let handoff = null;
+    let handoffFront = null;
     if (plan.handoff) {
-      handoff = env.front() === "hud" ? "done" : "front-changed";
+      handoffFront = env.front();
+      handoff = handoffFront === "hud" ? "done" : "front-changed";
       env.withdraw(plan, handoff === "done");
     } else env.withdraw(plan, false);
-    return { plan, handoff };
+    return { plan, handoff, handoffFront };
   }
   if (env.apply(plan) === false) return { plan, failed: true };
   let focus = null;
+  // The read the transfer acted on, for the transition log.
+  let focusFront = null;
   if (plan.focus) {
-    const now = env.front();
-    if (focusFrom({ separate: !!separate, front: now })) {
+    focusFront = env.front();
+    if (focusFrom({ separate: !!separate, front: focusFront })) {
       env.focus();
       focus = env.front() === "hud" ? "taken" : "refused";
     } else focus = "front-changed";
   }
   env.cover(plan);
-  return { plan, focus };
+  return { plan, focus, focusFront };
 }
 
 /**

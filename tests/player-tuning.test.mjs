@@ -680,7 +680,7 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   // blur; inside Riwaq's window every surface change already places the HUD.
   assert.match(
     main,
-    /function followFront\(\) \{\n\s+followDialog\(\);\n\s+if \(!player\?\.state\.active \|\| !player\.state\.separate\) return;[\s\S]{0,200}?player\.keepShown\(\);\s*placeHud\(\);\n\}/,
+    /function followFront\(\) \{\n\s+followDialog\(\);\n\s+if \(!player\?\.state\.active \|\| !player\.state\.separate\) return;[\s\S]{0,200}?player\.keepShown\(\);\s*placeHud\("follow"\);\n\}/,
   );
   assert.match(main, /setInterval\(followFront, 400\)/);
   assert.doesNotMatch(main, /MPV hides the pointer in its own HDR window\./);

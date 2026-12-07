@@ -40,6 +40,20 @@
 // (WS_EX_TOPMOST off) while still open. RIWAQ_PACKAGED_EXE runs a
 // packaged Riwaq.exe (an unpacked build, never an installed copy).
 //
+// Round 7 review: every foreground trace (12a-12g, D4, scenario 3) comes
+// from an independent observer process (scripts/fixtures/foreground-trace
+// .mjs: its own message pump for a read-only EVENT_SYSTEM_FOREGROUND hook,
+// a heartbeat, `ready` before the interval and `end` after it). A trace it
+// did not cover carries no verdict (observer.complete; 12f is judged from
+// the Play request's tick). Scenario 3 runs as 3a (before any click on
+// Riwaq), 3 (after HUD clicks, paused), 3b (playing), 3c (three cycles),
+// 3d (a quick restore), 3e (after the late passes) and 3f (a recreated HUD
+// with no click), each classified (classifyRestore) from the trace and the
+// transition log's `window` and `focus` entries. A step whose click point
+// was covered by an unrelated window, or whose observer did not cover it,
+// prints BLOCKED (`blocked`, the window's class and process, never a
+// title) and still fails the run.
+//
 // Real Electron, the real HUD window, bundled MPV, a local synthetic source
 // and an independent WinForms program in its own process, overlapping the
 // picture (topmost over MPV's own on-top window in the separate layout, as
@@ -64,10 +78,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import koffi from "koffi";
+import { windowTick } from "./fixtures/window-events.mjs";
 import {
-  watchForegroundEvents,
-  windowTick,
-} from "./fixtures/window-events.mjs";
+  classifyRestore,
+  observerVerdict,
+  startForegroundObserver,
+  foregroundTimeline,
+} from "./fixtures/foreground-trace.mjs";
 import {
   addonServer,
   clickAt,
@@ -94,6 +111,7 @@ import {
   startViewing,
   topmost,
   until,
+  windowClass,
   windowHandles,
   windowRect,
   zOrder,
@@ -249,7 +267,12 @@ async function mode(separate) {
   const steps = [];
   const step = (name, data) => {
     steps.push({ name, ...data });
-    console.log(`${data.pass === false ? "FAIL" : "ok  "} ${label}: ${name}`);
+    // A step whose precondition the environment broke (an unrelated window
+    // over the click point, an observer that did not cover the interval)
+    // is BLOCKED: never a pass, and named apart from a product failure.
+    const mark =
+      data.pass === false ? (data.blocked ? "BLOCKED" : "FAIL") : "ok  ";
+    console.log(`${mark} ${label}: ${name}`);
   };
   const { app, main, call } = await launchRiwaq(
     playwright,
@@ -319,6 +342,119 @@ async function mode(separate) {
     });
     assert.equal(pidOf(other.hwnd), other.child.pid);
     const play = () => hud.getByTitle("تشغيل أو إيقاف مؤقت (Space)");
+    // Real clicks this fixture delivered to Riwaq's HUD, and to MPV's own
+    // window, since the viewing started (scenario 3's precondition).
+    let riwaqClicks = 0;
+    let mpvClicks = 0;
+    // Who holds the foreground, named for the traces. The observer records
+    // each window's process as its event arrives, so an MPV that is gone by
+    // the time the trace is read is still named.
+    const electronMpv = () => new Set(mpvPids(electronPid).map(String));
+    const who = (hwnd, pid = null) => {
+      if (hwnd === other.hwnd) return "independent";
+      if (!hwnd || hwnd === "0") return "none";
+      const owner = pid ?? pidOf(hwnd);
+      if (owner === electronPid) return "riwaq";
+      return electronMpv().has(String(owner)) ? "mpv" : "other";
+    };
+    // Riwaq's own windows by handle (scenario 3's classification).
+    const roleOf = (hwnd) => {
+      if (hwnd === String(w.main)) return "main";
+      if (hwnd === String(w.hud)) return "hud";
+      if (w.mpv && hwnd === String(w.mpv)) return "mpv";
+      return who(hwnd);
+    };
+    /** A window under a point or in front, by class and process, never title. */
+    const describeWindow = (hwnd) =>
+      hwnd && hwnd !== "0"
+        ? {
+            hwnd,
+            pid: pidOf(hwnd),
+            cls: windowClass(hwnd),
+            topmost: topmost(hwnd),
+            riwaq: pidOf(hwnd) === electronPid,
+          }
+        : null;
+    /**
+     * The foreground through an interval (round 7 review): the independent
+     * observer (scripts/fixtures/foreground-trace.mjs, its own process with
+     * its own message pump: a read-only EVENT_SYSTEM_FOREGROUND hook and a
+     * heartbeat) is started and confirmed ready first, beside 20 ms samples
+     * from here. `stop({ from, to })` ends both and judges whether the
+     * observer covered [from, to] (GetTickCount; `from` defaults to the
+     * moment it was ready and sampling began, `to` to the stop). A trace
+     * the observer did not cover carries no verdict (`observer.complete`).
+     */
+    const sampleFront = async () => {
+      const samples = [];
+      const observer = await startForegroundObserver();
+      const began = Date.now();
+      const startTick = windowTick();
+      let running = true;
+      const done = (async () => {
+        while (running) {
+          const hwnd = foreground();
+          if (!samples.length || samples.at(-1).hwnd !== hwnd)
+            samples.push({
+              ms: Date.now() - began,
+              windowsTick: windowTick(),
+              hwnd,
+              who: who(hwnd),
+            });
+          await delay(20);
+        }
+      })();
+      return async ({ from = startTick, to = null } = {}) => {
+        const end = to ?? windowTick();
+        // Two heartbeats past the interval, so a late event is drained.
+        await delay(250);
+        running = false;
+        await done;
+        const raw = observer.ok ? await observer.stop() : observer.trace;
+        const verdict = observer.ok
+          ? observerVerdict(raw, { fromTick: from, toTick: end })
+          : { complete: false, reason: observer.reason };
+        return {
+          samples,
+          events: (raw?.events || []).slice(0, 500).map((e) => ({
+            hwnd: e.hwnd,
+            pid: e.pid,
+            cls: e.cls,
+            windowsTick: e.tick,
+            receivedTick: e.recv,
+            who: who(e.hwnd, e.pid),
+          })),
+          observer: {
+            started: observer.ok,
+            readyTick: raw?.ready?.tick ?? null,
+            endTick: raw?.end?.tick ?? null,
+            beats: raw?.beats?.length ?? 0,
+            events: raw?.events?.length ?? 0,
+            from,
+            to: end,
+            ...verdict,
+          },
+          // Not saved (a function): the merged timeline for a classifier.
+          timeline: (role) =>
+            foregroundTimeline(
+              {
+                events: raw?.events || [],
+                beats: raw?.beats || [],
+                samples: samples.map((x) => ({
+                  tick: x.windowsTick,
+                  hwnd: x.hwnd,
+                })),
+              },
+              role,
+            ),
+        };
+      };
+    };
+    // Both values use GetTickCount. Compare across its 32-bit rollover.
+    const atOrAfter = (tick, since) => (tick - since) >>> 0 < 0x80000000;
+    const traceComplete = (trace) => trace.observer.complete === true;
+    const notIndependent = (samples) =>
+      samples.filter((sample) => sample.who !== "independent");
 
     const ownsOther = () =>
       isWindow(other.hwnd) && pidOf(other.hwnd) === other.child.pid;
@@ -391,7 +527,10 @@ async function mode(separate) {
       }
     };
     /** Whether a real click on its button reaches it, repeatedly. */
-    const checkOther = async (name, { cycles = 3 } = {}) => {
+    const checkOther = async (
+      name,
+      { cycles = 3, evidence = null, require = true, blocked = null } = {},
+    ) => {
       const before = other.clicks;
       const samples = [];
       // Several of the HUD's 400 ms follow-ups pass while it is in front.
@@ -427,7 +566,10 @@ async function mode(separate) {
           (baseline || state?.front === "other") &&
           (!state?.active ||
             !state.separate ||
-            (!state.visible && (state.reason === "other-front" || baseline))),
+            (!state.visible && (state.reason === "other-front" || baseline))) &&
+          require,
+        ...(blocked && { blocked }),
+        ...(evidence && { restore: evidence }),
         samples,
         ...seen,
         delivered: other.clicks - before,
@@ -455,6 +597,7 @@ async function mode(separate) {
       const pausedAtMpv = (await snapshot()).pause;
       const started = Date.now();
       const click = await clickAt(spot, w.mpv);
+      if (click.sent) mpvClicks += 1;
       const back = await until(
         async () => {
           const c = await controls();
@@ -476,8 +619,15 @@ async function mode(separate) {
         separate && !(await controls()).visible ? await backThroughMpv() : null;
       const at = await screenPoint(app, hud, play());
       const before = observe(w, other, at);
+      // Round 7 review: Codex's return clicks were withheld because a
+      // window of another program on that desktop lay over the HUD's play
+      // button. It is named (class and process, never a title) and the
+      // step is BLOCKED rather than a product failure.
+      const coveredBy =
+        before.hit === "other" ? describeWindow(before.hitHwnd) : null;
       const pausedBefore = (await snapshot()).pause;
       const first = await clickAt(at, w.hud);
+      if (first.sent) riwaqClicks += 1;
       await until(
         async () => (await snapshot()).pause !== pausedBefore,
         "",
@@ -491,6 +641,8 @@ async function mode(separate) {
           first.sent &&
           after.pause !== pausedBefore,
         backThroughMpv: via,
+        ...(coveredBy &&
+          !first.sent && { blocked: "click-point-covered", coveredBy }),
         returnHit: before.hit,
         foregroundBefore: before.foreground,
         ...observe(w, other, at),
@@ -615,6 +767,105 @@ async function mode(separate) {
       }
     };
 
+    /**
+     * Scenario 3 (round 7 review): Riwaq's main window minimised (posted
+     * SC_MINIMIZE) and restored without activation (ShowWindow
+     * SW_SHOWNOACTIVATE from this process) while the independent program
+     * stays in front. Codex saw the HUD holding the foreground afterwards
+     * in four runs of six. The independent observer runs from before the
+     * minimise to after the settle; the transition log since the minimise
+     * says what Riwaq's main window did (`window`: minimize, restore,
+     * focus, blur, each with Win32's front) and what each focus transfer
+     * read (`focus` with `front` and `origin`). `classifyRestore` names
+     * which of Riwaq's windows came to the front first, if any, and the
+     * step passes only if none did ("stayed-inactive") and the program
+     * kept its click. `precondition` records how many real clicks Riwaq
+     * had received since the viewing started: in Codex's failing runs it
+     * had none.
+     */
+    const restoreBehind = async (
+      name,
+      {
+        playing = false,
+        cycles = 1,
+        minimisedMs = 1500,
+        settleMs = 1800,
+        between = 300,
+      } = {},
+    ) => {
+      const now = await snapshot();
+      if (now.pause === playing)
+        await call("playerCommand", { action: "pause" });
+      await until(
+        async () => (await snapshot()).pause === !playing,
+        "",
+        3000,
+      ).catch(() => {});
+      const away = await toOther();
+      const since = new Date().toISOString();
+      const countsBefore =
+        (await call("diagnostics")).controls?.transitions?.counts || {};
+      const precondition = {
+        riwaqClicks,
+        mpvClicks,
+        foreground: who(foreground()),
+        hudGeneration: (await controls()).generation,
+        exposureCycles: away.exposureCycles,
+      };
+      const stop = await sampleFront();
+      const fromTick = windowTick();
+      let restoreTick = null;
+      let trace;
+      try {
+        for (let i = 0; i < cycles; i++) {
+          postSysCommand(w.main, SC_MINIMIZE);
+          await until(() => isIconic(w.main), "minimised", 5000);
+          await delay(minimisedMs);
+          restoreTick ??= windowTick();
+          restoreInactive(w.main);
+          await until(() => !isIconic(w.main), "restored", 5000);
+          if (i < cycles - 1) await delay(between);
+        }
+        await delay(settleMs);
+      } finally {
+        trace = await stop({ from: fromTick });
+      }
+      const diag = (await call("diagnostics")).controls || {};
+      const counts = diag.transitions?.counts || {};
+      const transitions = (diag.transitions?.recent || []).filter(
+        (t) => t.at >= since,
+      );
+      const timeline = trace
+        .timeline(roleOf)
+        .filter((x) => atOrAfter(x.at, fromTick));
+      const classified = classifyRestore({ timeline, transitions });
+      const complete = baseline || traceComplete(trace);
+      await checkOther(name, {
+        require: complete && classified.origin === "stayed-inactive",
+        blocked: complete ? null : `observer-${trace.observer.reason}`,
+        evidence: {
+          variant: { playing, cycles, minimisedMs, settleMs },
+          precondition,
+          restoreTick,
+          observer: trace.observer,
+          classified,
+          timeline,
+          transitions,
+          countsDelta: Object.fromEntries(
+            ["window", "placement", "focus", "handoff", "superseded"].map(
+              (k) => [k, (counts[k] || 0) - (countsBefore[k] || 0)],
+            ),
+          ),
+          events: trace.events,
+          samples: trace.samples,
+        },
+      });
+    };
+
+    // 3a (round 7 review): restored before Riwaq has had any real click
+    // since the viewing started, the precondition of Codex's failing runs.
+    await restoreBehind("3a. restored before any click on Riwaq");
+    await checkReturn("8/9. back after the first restore");
     // 1/4/5: playing, the program over the HUD, several placement cycles.
     if ((await snapshot()).pause)
       await call("playerCommand", { action: "pause" });
@@ -625,16 +876,26 @@ async function mode(separate) {
     await toOther();
     await checkOther("2. paused, another program in front", { cycles: 5 });
     await checkReturn("8/9. back again");
-    // 3: Riwaq minimised and restored without activation.
-    await toOther();
-    postSysCommand(w.main, SC_MINIMIZE);
-    await until(() => isIconic(w.main), "minimised", 5000);
-    await delay(1500);
-    restoreInactive(w.main);
-    await until(() => !isIconic(w.main), "restored", 5000);
-    await delay(1800); // the four settle passes
-    await checkOther("3. restored while another program stays in front");
+    // 3: Riwaq minimised and restored without activation, paused, after
+    // real clicks on the HUD; then the variants the round 7 review asked
+    // for: playing, three cycles in a row, a restore right after the
+    // minimise, and a check after the late restore passes.
+    await restoreBehind("3. restored while another program stays in front");
     await checkReturn("8/9. back after the restore");
+    await restoreBehind("3b. restored while playing", { playing: true });
+    await checkReturn("8/9. back after the restore while playing");
+    await restoreBehind("3c. minimised and restored three times", {
+      cycles: 3,
+    });
+    await checkReturn("8/9. back after three restores");
+    await restoreBehind("3d. restored right after the minimise", {
+      minimisedMs: 100,
+    });
+    await checkReturn("8/9. back after a quick restore");
+    await restoreBehind("3e. still behind after the late restore passes", {
+      settleMs: 5000,
+    });
+    await checkReturn("8/9. back after the late passes");
     // 6: hidden and shown again while the program is in front.
     await toOther();
     await call("settings", { playerOverlay: false });
@@ -646,6 +907,8 @@ async function mode(separate) {
     hud = await hudPage(app, main);
     hud.setDefaultTimeout(10000);
     await checkOther("6/7. HUD hidden, recreated and shown again");
+    // 3f (round 7 review): a recreated HUD that has had no click yet.
+    await restoreBehind("3f. restored after the HUD was recreated");
     await checkReturn("8/9. first native click after a recreation");
     // R1 (round 4, finding B): the HUD's page reloads while Riwaq is in
     // front and the HUD has the keyboard. It comes back by itself (no
@@ -822,61 +1085,6 @@ async function mode(separate) {
     // After each row the viewer comes
     // back (through MPV's picture when the HUD stepped aside) and the first
     // real click on the HUD's play button must toggle pause.
-    const electronMpv = () => new Set(mpvPids(electronPid).map(String));
-    const who = (hwnd) => {
-      if (hwnd === other.hwnd) return "independent";
-      if (!hwnd || hwnd === "0") return "none";
-      const pid = pidOf(hwnd);
-      if (pid === electronPid) return "riwaq";
-      return electronMpv().has(String(pid)) ? "mpv" : "other";
-    };
-    const sampleFront = () => {
-      const samples = [];
-      const events = [];
-      let dropped = 0;
-      let hookError = null;
-      let stopEvents;
-      let running = true;
-      const began = Date.now();
-      try {
-        stopEvents = watchForegroundEvents(({ hwnd, windowsTick }) => {
-          if (events.length < 200)
-            events.push({ hwnd, windowsTick, who: who(hwnd) });
-          else dropped++;
-        });
-      } catch (error) {
-        hookError = error.message;
-      }
-      const done = (async () => {
-        while (running) {
-          const hwnd = foreground();
-          if (!samples.length || samples.at(-1).hwnd !== hwnd)
-            samples.push({
-              ms: Date.now() - began,
-              windowsTick: windowTick(),
-              hwnd,
-              who: who(hwnd),
-            });
-          await delay(20);
-        }
-      })();
-      return async () => {
-        // Let the out-of-context WinEvent hook drain its native message queue.
-        await delay(100);
-        running = false;
-        try {
-          await done;
-        } finally {
-          stopEvents?.();
-        }
-        return { samples, events, dropped, hookError };
-      };
-    };
-    // Both values use GetTickCount. Compare across its 32-bit rollover.
-    const atOrAfter = (tick, since) => (tick - since) >>> 0 < 0x80000000;
-    const traceComplete = ({ dropped, hookError }) => !dropped && !hookError;
-    const notIndependent = (samples) =>
-      samples.filter((sample) => sample.who !== "independent");
     const preparePlay = async (separate, id = "r3fix:a") => {
       const { streams } = await call("streams", {
         type: "movie",
@@ -983,6 +1191,7 @@ async function mode(separate) {
         const r = windowRect(w.mpv);
         const spot = { x: r.x + 40, y: r.y + Math.round(r.height / 2) };
         const click = await clickAt(spot, w.mpv);
+        if (click.sent) mpvClicks += 1;
         const back = await until(
           async () => {
             const c = await controls();
@@ -995,8 +1204,15 @@ async function mode(separate) {
       }
       const at = await screenPoint(app, hud, play());
       const before = observe(w, other, at);
+      // Round 7 review: Codex's return clicks were withheld because a
+      // window of another program on that desktop lay over the HUD's play
+      // button. It is named (class and process, never a title) and the
+      // step is BLOCKED rather than a product failure.
+      const coveredBy =
+        before.hit === "other" ? describeWindow(before.hitHwnd) : null;
       const pausedBefore = (await snapshot()).pause;
       const first = await clickAt(at, w.hud);
+      if (first.sent) riwaqClicks += 1;
       await until(
         async () => (await snapshot()).pause !== pausedBefore,
         "",
@@ -1010,6 +1226,8 @@ async function mode(separate) {
           first.sent &&
           after.pause !== pausedBefore,
         backThroughMpv: via,
+        ...(coveredBy &&
+          !first.sent && { blocked: "click-point-covered", coveredBy }),
         returnHit: before.hit,
         foregroundBefore: before.foreground,
         firstClickToggled: after.pause !== pausedBefore,
@@ -1037,7 +1255,7 @@ async function mode(separate) {
       }
       const previous = await controls();
       const from = previous.separate ? "separate" : "embedded";
-      const stop = sampleFront();
+      const stop = await sampleFront();
       let trace;
       let viewing;
       let cancelled = null;
@@ -1137,7 +1355,7 @@ async function mode(separate) {
       await setOtherTopmost(true);
       await returnAndClick("12f. back in Riwaq before the start");
       const previous = await controls();
-      const stop = sampleFront();
+      const stop = await sampleFront();
       let trace;
       let asked;
       let askedAt;
@@ -1183,7 +1401,8 @@ async function mode(separate) {
         viewing = await waitForViewing(request, true, previous, await asked);
         await delay(2500);
       } finally {
-        trace = await stop();
+        // The observer must have been pumping before the Play request.
+        trace = await stop({ from: askedAt });
       }
       w = await handles();
       const switchIndex = trace.events.findIndex(
@@ -1253,7 +1472,7 @@ async function mode(separate) {
       const request = await preparePlay(true, "r3fix:explicit-start");
       await returnAndClick("12g. in Riwaq before the start");
       const previous = await controls();
-      const stop = sampleFront();
+      const stop = await sampleFront();
       let trace;
       let viewing;
       try {
@@ -1294,7 +1513,7 @@ async function mode(separate) {
       const seen = await askQuestion({
         lift: true,
         during: async (found) => {
-          const stop = sampleFront();
+          const stop = await sampleFront();
           let trace;
           try {
             await playOnly(true);

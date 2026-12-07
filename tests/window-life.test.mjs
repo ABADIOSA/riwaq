@@ -332,7 +332,7 @@ test("main wires the keeper, the passes and the page's crash and hang handling",
   );
   assert.match(
     main,
-    /window\.on\("restore", \(\) => \{\n\s+lifeLog\.add\("restore"\);\n\s+player\?\.interruptHang\(\);\n\s+windowPasses\.kick\("restore"\);/,
+    /window\.on\("restore", \(\) => \{\n\s+windowTransition\("restore"\);\n\s+lifeLog\.add\("restore"\);\n\s+player\?\.interruptHang\(\);\n\s+windowPasses\.kick\("restore"\);/,
   );
   for (const event of ["resume", "unlock-screen", "suspend", "lock-screen"])
     assert.match(main, new RegExp(`powerMonitor\\.on\\("${event}"`));

@@ -1021,7 +1021,7 @@ function ensureHud() {
   own.on("show", () => {
     if (!current() || hudKeeper.appeared() !== "stale") return;
     lifeLog.add("hud-returned");
-    setTimeout(() => placeHud(), 0);
+    setTimeout(() => placeHud("hud-returned"), 0);
   });
   // Another program took the foreground from the HUD: over MPV's window it
   // is withdrawn now, not at the next follow-up (hudPolicy).
@@ -1137,7 +1137,7 @@ function followFront() {
   // A quietly started MPV window that MPV made late (or hid) is shown
   // without activation (electron/player.mjs keepShown).
   player.keepShown();
-  placeHud();
+  placeHud("follow");
 }
 // Riwaq's own dialogs it lifted above MPV's on-top window, by handle, until
 // Windows shows each lowered or gone (core/transition.mjs dialogPlan), with
@@ -1265,7 +1265,7 @@ function separateHudRect(native = separateNative()) {
  * over MPV's window the HUD is shown, topmost and raised only while Riwaq
  * or its MPV is in front, and withdrawn while another program is.
  */
-function placeHud() {
+function placeHud(origin = "update") {
   const result = runPlacement(placements, {
     decide: decidePlacement,
     // Readiness drives the theater layout; temporary surface hiding during a
@@ -1302,22 +1302,45 @@ function placeHud() {
       }
     },
   });
+  // `origin` names what asked for this placement (a restore pass, the
+  // follow-up of MPV's window, a HUD Windows showed again, an update), and
+  // `front` the Win32 read that the focus transfer acted on: the round 7
+  // review's scenario 3 needs both to tell a transfer Riwaq made from its
+  // own window apart from an activation by Windows.
   const view = player?.startToken || 0;
   if (result.superseded)
-    transitions.add("superseded", { hud: hudGeneration, view });
+    transitions.add("superseded", { hud: hudGeneration, view, origin });
   if (result.focus)
     transitions.add("focus", {
       hud: hudGeneration,
       view,
       mode: viewingMode(),
       result: result.focus,
+      front: result.focusFront,
+      origin,
     });
   if (result.handoff)
     transitions.add("handoff", {
       hud: hudGeneration,
       view,
       result: result.handoff,
+      front: result.handoffFront,
+      origin,
     });
+}
+/**
+ * A change of Riwaq's main window (minimised, restored, activated or
+ * deactivated) for the transition log, with who Win32 says is in front at
+ * that moment: words only.
+ */
+function windowTransition(result) {
+  const state = player?.state || {};
+  transitions.add("window", {
+    view: player?.startToken || 0,
+    mode: viewingMode(),
+    result,
+    front: hudFront(state.active && state.separate ? separateNative() : null),
+  });
 }
 /** The viewing's layout for the transition log. */
 function viewingMode() {
@@ -1470,7 +1493,7 @@ function reconcileWindow(reason, index = 0, total = 1) {
     !videoHost.visible
   )
     videoHost.bounds(videoHost.last);
-  placeHud();
+  placeHud(reason);
   cursorCheck();
   if (index === 0) emit("window", windowState());
   if (total > 1 && index === total - 1) hudKeeper.ownerRestored();
@@ -3822,6 +3845,7 @@ app
       window.on("enter-full-screen", windowChanged);
       window.on("leave-full-screen", windowChanged);
       window.on("blur", () => {
+        windowTransition("blur");
         windowDrag({ phase: "end" });
         // A program taking the front from Riwaq's window during a true-HDR
         // viewing: the HUD over MPV's window is withdrawn now (hudPolicy).
@@ -3831,6 +3855,7 @@ app
       // the windows are checked again over the next moment and once more
       // after (core/window-life.mjs RESTORE_PASSES). Nothing takes focus.
       window.on("restore", () => {
+        windowTransition("restore");
         lifeLog.add("restore");
         player?.interruptHang();
         windowPasses.kick("restore");
@@ -3839,6 +3864,7 @@ app
       });
       window.on("show", () => windowPasses.kick("show"));
       window.on("focus", () => {
+        windowTransition("focus");
         if (!windowPasses.busy) windowPasses.kick("focus", [0]);
       });
       // The main page's renderer: a crash loads it again, a long hang is
@@ -4231,6 +4257,7 @@ app
       window.on("focus", () => client.account.nudge());
       setInterval(() => checkPrayer(), 15000).unref?.();
       window.on("minimize", () => {
+        windowTransition("minimize");
         lifeLog.add("minimize");
         player?.interruptHang();
         windowPasses.cancel();

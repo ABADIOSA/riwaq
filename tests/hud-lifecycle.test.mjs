@@ -87,7 +87,7 @@ test("closeHud stops the old HUD's events first and hands the front back only fr
 });
 
 test("placeHud has one withdrawal path; a loading HUD is withdrawn, not left on screen", () => {
-  const place = between("function placeHud() {", "function reconcileWindow(");
+  const place = between('function placeHud(origin = "update") {', "function reconcileWindow(");
   // The round-3 early return that left a loading HUD visible is gone.
   assert.doesNotMatch(place, /!hudReady \|\|/);
   assert.match(place, /loaded: hudReady,/);
@@ -138,7 +138,7 @@ test("the separate HUD follows the front at a blur and every 400 ms, never throu
   assert.match(main, /setInterval\(followFront, 400\);/);
   assert.match(
     main,
-    /window\.on\("blur", \(\) => \{\n\s+windowDrag\(\{ phase: "end" \}\);[\s\S]{0,200}setTimeout\(followFront, 0\);/,
+    /window\.on\("blur", \(\) => \{\n\s+windowTransition\("blur"\);\n\s+windowDrag\(\{ phase: "end" \}\);[\s\S]{0,200}setTimeout\(followFront, 0\);/,
   );
   // No placement stacks the HUD relative to MPV's window any more.
   assert.doesNotMatch(main, /mpv: native\?\.sourceId/);

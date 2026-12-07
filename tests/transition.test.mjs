@@ -476,3 +476,97 @@ test("the HUD page's input probe counts presses, clicks and keys, and asks for o
     Object.keys(second).sort(),
   );
 });
+
+// Round 7 review, scenario 3: an inactive restore left the HUD holding the
+// foreground on Codex's Windows runs. The log now says what the focus
+// transfer acted on and what asked for the placement, and records the main
+// window's own changes with who Win32 had in front.
+test("runPlacement reports the read each focus transfer and handoff acted on", () => {
+  const gate = new PlacementGate();
+  let e = env({ plan: shown({ focus: true }), fronts: ["main", "hud"] });
+  let result = runPlacement(gate, e);
+  assert.deepEqual([result.focus, result.focusFront], ["taken", "main"]);
+  e = env({ plan: shown({ focus: true }), fronts: ["other"] });
+  result = runPlacement(gate, e);
+  assert.deepEqual(
+    [result.focus, result.focusFront],
+    ["front-changed", "other"],
+  );
+  e = env({ plan: shown({ focus: true }), fronts: ["unknown"] });
+  result = runPlacement(gate, e);
+  assert.deepEqual(
+    [result.focus, result.focusFront],
+    ["front-changed", "unknown"],
+  );
+  assert.ok(!e.steps.includes("focus"), "an unread front moves nothing");
+  e = env({ plan: shown() });
+  result = runPlacement(gate, e);
+  assert.deepEqual([result.focus, result.focusFront], [null, null]);
+  const withdraw = {
+    ...shown({ show: false, handoff: true }),
+    reason: "silent",
+  };
+  result = runPlacement(gate, env({ plan: withdraw, fronts: ["hud"] }));
+  assert.deepEqual([result.handoff, result.handoffFront], ["done", "hud"]);
+  result = runPlacement(gate, env({ plan: withdraw, fronts: ["main"] }));
+  assert.deepEqual(
+    [result.handoff, result.handoffFront],
+    ["front-changed", "main"],
+  );
+});
+
+test("TransitionLog keeps the main window's changes and a placement's origin as words", () => {
+  const log = new TransitionLog({ now: () => 0 });
+  assert.equal(
+    log.add("window", { result: "restore", front: "other", view: 3 }),
+    true,
+  );
+  log.add("focus", {
+    result: "taken",
+    front: "main",
+    origin: "restore",
+    hud: 2,
+  });
+  // Anything that is not a short lower-case word is left out.
+  log.add("window", { result: "Restore", front: "C:\\Users\\x" });
+  const [win, focus, bad] = log.list();
+  assert.deepEqual(
+    [win.kind, win.result, win.front, win.view],
+    ["window", "restore", "other", 3],
+  );
+  assert.deepEqual(
+    [focus.result, focus.front, focus.origin],
+    ["taken", "main", "restore"],
+  );
+  assert.equal(bad.result, undefined);
+  assert.equal(bad.front, undefined);
+});
+
+test("main logs the main window's changes and each transfer's read and origin", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const main = readFileSync(
+    fileURLToPath(new URL("../electron/main.mjs", import.meta.url)),
+    "utf8",
+  );
+  for (const event of ["minimize", "restore", "focus", "blur"])
+    assert.match(
+      main,
+      new RegExp(
+        `window\\.on\\("${event}", \\(\\) => \\{\\n\\s+windowTransition\\("${event}"\\);`,
+      ),
+      event,
+    );
+  assert.match(main, /front: result\.focusFront,\n\s+origin,/);
+  assert.match(main, /front: result\.handoffFront,\n\s+origin,/);
+  // The restore passes name their reason; MPV's follow-up names itself.
+  assert.match(main, /placeHud\(reason\);/);
+  assert.match(main, /placeHud\("follow"\);/);
+  assert.match(main, /placeHud\("hud-returned"\)/);
+  // Words only: no handle, title or address goes into the entry.
+  const fn = main.slice(
+    main.indexOf("function windowTransition("),
+    main.indexOf("function viewingMode("),
+  );
+  assert.doesNotMatch(fn, /Handle|getTitle|getURL/);
+});

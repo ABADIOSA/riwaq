@@ -323,6 +323,9 @@ const findApi = user32.func(
 const dialogItem = user32.func(
   "void * __stdcall GetDlgItem(void *dialog, int id)",
 );
+const classNameApi = user32.func(
+  "int __stdcall GetClassNameW(void *h, void *name, int max)",
+);
 export const kernel = kernel32;
 
 /** koffi 3 pointers are BigInt; handles travel as decimal strings. */
@@ -370,6 +373,13 @@ export function ownedWindowAnswers(h, pid) {
   return !!sendMessageTimed(H(h), 0, 0, 0, 0x22, 100, null);
 }
 export const topmost = (h) => (exStyle(H(h), -20) & 0x8) !== 0;
+/** A window's class name (never its title), or "". */
+export function windowClass(h) {
+  if (!h || h === "0") return "";
+  const name = Buffer.alloc(130);
+  const n = classNameApi(H(h), name, 64);
+  return n > 0 ? name.toString("utf16le", 0, n * 2) : "";
+}
 /** A message box (class #32770) by its exact title, or "0". */
 export const dialogWindow = (title) =>
   handleOf(findApi(null, null, "#32770", title));

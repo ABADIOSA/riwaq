@@ -211,7 +211,7 @@ test("main's placement and re-checks follow the plan, and nothing restore-driven
     main.indexOf("function reconcileWindow("),
     main.indexOf("const restoreProbe = new RestoreProbe("),
   );
-  assert.match(reconcile, /placeHud\(\);/);
+  assert.match(reconcile, /placeHud\(reason\);/);
   assert.doesNotMatch(
     reconcile,
     /window\.(focus|show|restore|moveTop)\(|setAlwaysOnTop\(true/,
