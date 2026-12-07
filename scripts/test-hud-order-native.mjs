@@ -851,14 +851,20 @@ async function mode(separate) {
         between = 300,
       } = {},
     ) => {
+      // The default setting pauses playback when the main window is
+      // minimized. Scenario 3b deliberately keeps playback active.
+      if (playing) await call("settings", { pauseOnMinimize: false });
       const now = await snapshot();
       if (now.pause === playing)
         await call("playerCommand", { action: "pause" });
-      await until(
-        async () => (await snapshot()).pause === !playing,
-        "",
+      const before = await until(
+        async () => {
+          const state = await snapshot();
+          return state.active && state.pause === !playing && state;
+        },
+        "the viewing has the requested playback state before minimize",
         3000,
-      ).catch(() => {});
+      );
       const away = await toOther();
       const since = new Date().toISOString();
       const countsBefore =
@@ -887,7 +893,14 @@ async function mode(separate) {
         await delay(settleMs);
       } finally {
         trace = await stop({ from: fromTick });
+        if (playing) await call("settings", { pauseOnMinimize: true });
       }
+      const after = await snapshot();
+      const playbackKept =
+        after.active &&
+        after.videoId === before.videoId &&
+        after.pause === !playing &&
+        (!playing || after.position > before.position);
       const diag = (await call("diagnostics")).controls || {};
       const counts = diag.transitions?.counts || {};
       const transitions = (diag.transitions?.recent || []).filter(
@@ -899,10 +912,18 @@ async function mode(separate) {
       const classified = classifyRestore({ timeline, transitions });
       const complete = baseline || traceComplete(trace);
       await checkOther(name, {
-        require: complete && classified.origin === "stayed-inactive",
+        require:
+          complete && playbackKept && classified.origin === "stayed-inactive",
         blocked: complete ? null : `observer-${trace.observer.reason}`,
         evidence: {
           variant: { playing, cycles, minimisedMs, settleMs },
+          playback: {
+            kept: playbackKept,
+            pausedBefore: before.pause,
+            pausedAfter: after.pause,
+            positionBefore: before.position,
+            positionAfter: after.position,
+          },
           precondition,
           restoreTick,
           observer: trace.observer,
