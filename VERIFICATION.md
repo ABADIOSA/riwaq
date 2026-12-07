@@ -1,5 +1,83 @@
 # Verification — Riwaq
 
+## 2026-12-07 — 0.58.0 Beta, Claude remediation round 7
+
+**NO-GO for release; ready for independent Windows verification (round 8).**
+No Windows machine was available and the owner's active session was not
+used, so nothing below ran on Windows. Linux results are not Windows
+qualification.
+[Result in Arabic](docs/Riwaq-v0.58.0-Claude-Remediation-Round7-Result-AR.md) ·
+[Round 8 handoff in Arabic](docs/Riwaq-v0.58.0-Codex-Round8-Verification-Handoff-AR.md)
+
+- [PR #164](https://github.com/ABADIOSA/riwaq/pull/164), branch
+  `claude/inspiring-edison-cyfo7h`, started from Codex's head
+  `d4aef43e59427d7150c19095eb624a35d4113279` (tree
+  `d6b3275c7436fa22b3c4fe1e13f1c6191663ff61`; `94fb5ad` and `a3b42bc` are
+  ancestors and unchanged). Behaviour `a42ac2e`; log only `257e8c7` (last
+  production change, tree `4d533e4bc17ca9d5b3f19f441a58987876011d07`);
+  tooling `d1eef44`, `231c617`, `472a806`; verification candidate
+  `52f7c5defd8d357f529b1b525b6ccfe48025c516`, tree
+  `3b3365d361fb9895a025070e75696ec1453df5de`. The documents commit above it
+  changes only `VERIFICATION.md` and `docs/`.
+- **Foreground reads (behaviour).** On Windows `hudFront` reads Win32 only
+  (`frontFor`): a read that throws or answers nothing is `unknown`, never
+  Electron's stored focus flags, and `unknown` focuses, activates and asks
+  nothing and withdraws a HUD over MPV's window (`unknown-front`, a
+  diagnostic warning). `mpvMayActivate` needs Riwaq in front at both reads:
+  `none` no longer authorizes (Codex's V8 and `hudFront` notes; none of the
+  63 presentations in round 7's evidence read `none`). The log writes
+  `unknown`, never `none`, for a read that did not happen. Not verified on
+  Windows.
+- **Scenario 3, embedded inactive restore.** Cause not established, so no
+  behaviour change. In both failing runs the HUD held the foreground from
+  the first sample with Riwaq's windows above the independent program
+  (order hud 39, main 40, independent 43), and the fixture's return clicks
+  had been withheld because an unrelated window covered the play button.
+  Added: `window` transition entries (minimize, restore, focus, blur, each
+  with Win32's front) and, on `focus`/`handoff`, the front the transfer
+  acted on and the placement's `origin`; the fixture runs 3 and 3a–3f with
+  an independent trace, the transitions since the minimise and
+  `classifyRestore` (`stayed-inactive`, `main-then-hud`, `main-only`,
+  `hud-direct`, `hud-by-riwaq-unseen-main`, `mpv-direct`); a covered click
+  point is BLOCKED with the window's class and process.
+- **12f observer.** An independent process (`scripts/fixtures/
+  foreground-observer-child.mjs`) with its own message pump for one
+  read-only out-of-context `EVENT_SYSTEM_FOREGROUND` hook, `ready`, a 100 ms
+  heartbeat, sequence numbers and `end`; `observerVerdict` refuses a trace
+  that started late, ended early, missed a heartbeat (400 ms) or a sequence
+  number. No input hook, no window titles.
+- **D2–D4.** Electron 44.9.3's task dialog puts its buttons below
+  `DirectUIHWND`, where `GetDlgItem` never looked, so every Wait press was
+  skipped. The fixture walks the dialog's descendants read only and picks
+  the one visible, enabled Button of the dialog's process by ID 100 and
+  label (UI Automation bounds only as a fallback, never Invoke), and presses
+  only while the same dialog holds the foreground and Windows hits that very
+  button. D5 and the real PageRecovery path unchanged.
+- **#162, long minimised spells.** Environment-blocked (no dedicated
+  session). `scripts/test-long-minimized.mjs` now needs `--dedicated` from
+  ten minutes, records the session numbers and `remote`, passes a traced
+  viewing run only with `seen` from the same HUD generation, and names every
+  failed condition (`failed`). It still never sleeps, locks or wakes the
+  machine. The isolated NSIS install, upgrade and uninstall procedure is in
+  the round 8 handoff.
+- **Linux, Node 24.22.3.** `npm ci` passed; `npm test` 1,608/1,609, 0
+  failures, 1 Windows-only skip; `npm run check`, `npm run build`,
+  `npm run build:web` passed; round 7 model tests 139/139.
+  Chromium (Playwright's Chromium): 10 of 14 suites passed so far (`test-web`, `test-hud-keys`, `test-ui-overhaul`, `test-ui-feedback`, `test-ui-browse`, `test-ui-beta`, `test-ui-review155`, `test-ui-nav-top`, `test-ui-brand-glass`, `test-ui-chapters`); still running: `test-smoke-ui`, `test-ui-review155-round2`, `test-web-durability`, `test-downloads-quality`.
+  Evidence in `docs/release-0.58/round7/`.
+- **Unchanged.** `package.json` and `package-lock.json` (`ws@8.23.0`,
+  `cross-spawn@7.1.2`, WebTorrent not downgraded), the pinned MPV
+  (`mpv.exe` `3ad8364b…`), `--ontop`, the minimised start,
+  `electron/page-recovery.mjs` and its budgets, `electron/hud-order.mjs`,
+  `electron/video-host.mjs`, `src/`, `web/`, `server/`, and the privacy policy
+  (1.5: the new log entries are fixed words and small numbers in the bounded
+  in-memory log). `npm audit --omit=dev`: 4 high, all the inherited `ip`
+  chain through WebTorrent, 0 critical; `--force` not applied.
+- **Not verified:** everything on Windows: scenario 3 and 3a–3f, rows
+  12a–12g with and without the presentation delay, D2–D5, F8, page recovery,
+  smoke, the packaged build, NSIS install/upgrade/uninstall and the six
+  60-minute runs.
+
 ## 2026-12-05 — 0.58.0 Beta, independent Windows qualification round 7
 
 **NO-GO for release.** The previously observed first-input failure after prolonged
