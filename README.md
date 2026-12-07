@@ -38,10 +38,14 @@
 
 ### الجديد في 0.58.0 · تجريبي
 
-- **استعادة النافذة بعد التصغير:** يتحقق رِواق من نافذة أدوات المشغل عند الاستعادة، ويعرض المساعدة إذا طال تعليق الواجهة. لا تزال مراجعة التعافي على ويندوز جارية (#162).
+- **استعادة النافذة بعد التصغير** تحسّنت عودة أدوات المشغّل، وتوفّر الواجهة خيار التعافي عند تعليقها.
 - **فصول أوضح:** أُزيل شريط أسماء الفصول تحت شريط التقديم، ويظهر اسم الفصل يمين الوقت تحت المعاينة، واسم الفصل الحالي زر يفتح قائمة كل الفصول بوقت بدايتها (#163).
 - **زجاج أدق:** حافة علوية يلمسها الضوء وظل خفيف أسفلها، وحافة لامعة للقوائم والنوافذ، وحالات موحّدة لأزرار شريط المشغل (#158).
 - **خط اسم رِواق:** يظهر الاسم بجوار الشعار بخط سينمائي بالعربية والإنجليزية ويعمل دون اتصال (#159).
+
+يحسّن هذا الإصدار التجريبي التصغير والاستعادة وأدوات التشغيل والتعافي في ويندوز. أُجّلت اختبارات التصغير المطوّل والتحقّق بعد السكون أو قفل الشاشة. سبق أن فقدت الواجهة الاستجابة للإدخال بعد بقائها مصغّرة مدة طويلة. لم يُحسم سبب المشكلة أو حلّها. إذا تكرّرت معك، أبلغنا عبر [قضية GitHub رقم 162](https://github.com/ABADIOSA/riwaq/issues/162).
+
+إذا رغبت في الإبلاغ، اذكر إصدار رِواق وإصدار ويندوز، والمدة التقريبية للتصغير، وما إذا كان الفيديو يعمل أو كان متوقفًا مؤقتًا، وما إذا كان المشغّل مضمّنًا أو في نافذة HDR منفصلة، وما إذا استعدت رِواق بعد السكون أو القفل، وهل عملت النقرة الأولى وهل أعاد F8 أدوات التحكّم. يمكنك إرفاق تقرير تشخيص بعد تنقيحه. احذف بيانات الدخول وسجلّ المشاهدة وأي معلومات شخصية من البلاغ والمرفقات.
 
 الإصدارات السابقة في [سجل الإصدارات](docs/CHANGELOG.md).
 
@@ -73,7 +77,7 @@
 
 ### الخصوصية والحدود
 
-- [سياسة الخصوصية](PRIVACY.ar.md) ([English](PRIVACY.md)) تشرح ما يبقى على جهازك وما يُرسل ولمن. تجدها أيضاً في **الإعدادات ← النظام والتشخيص ← الخصوصية**.
+- [سياسة الخصوصية 1.5](PRIVACY.ar.md) ([English](PRIVACY.md)) تشرح ما يبقى على جهازك وما يُرسل ولمن. تجدها أيضاً في **الإعدادات ← النظام والتشخيص ← الخصوصية**.
 - مفاتيحك وحساباتك تنحفظ مشفّرة على جهازك. رِواق ما يطلب كلمات مرور المنصات، وما يرسل سجل مشاهدتك إلا للمنصات اللي تفعّل التسجيل فيها.
 - صندوق الإشعارات يقرأ ملف الإشعارات العام من GitHub عند فتح رِواق وكل 15 دقيقة، بدون أي بيانات عنك. تقدر توقفه من نافذة الإشعارات.
 - إحصاءات استخدام اختيارية ومعطلة افتراضياً، ترسل معرّف جهاز عشوائياً والإصدار ونوع التطبيق فقط. لا تُرسل سجل المشاهدة أو الحساب، والموافقة لا تتزامن. [التفاصيل والتفعيل للأدمن](docs/ADMIN.md#usage-dashboard).
@@ -117,10 +121,14 @@ Choose the newest published release from the [releases page](https://github.com/
 
 ### What's new in 0.58.0 · Beta
 
-- **Window restore after minimising:** Riwaq checks the player controls on restore and can offer help when the interface becomes unresponsive. Windows recovery is still under review (#162).
+- **Window restore after minimising** improves how the player controls return. Recovery options are available when the interface becomes unresponsive.
 - **Clearer chapters:** the strip of chapter names under the timeline is gone, the chapter's name shows right of the time under the preview, and the current chapter's name is a button that opens every chapter with its start time (#163).
 - **Finer glass:** a top edge that catches the light with a faint shade at its foot, a bright rim on menus and dialogs, and one set of states for the player bar's controls (#158).
 - **Riwaq wordmark:** the name beside the mark uses a cinematic typeface in Arabic and English, bundled for offline use (#159).
+
+This Beta improves minimise and restore behaviour, native playback controls and recovery on Windows. Extended testing while minimised and qualification after sleep or screen lock were deferred. A previously observed loss of input after a long period minimised remains unresolved, and its cause is unconfirmed. Please report any recurrence through [GitHub issue #162](https://github.com/ABADIOSA/riwaq/issues/162).
+
+If you choose to report it, include your Riwaq and Windows versions, the approximate time minimised, whether playback was active or paused, whether it used embedded playback or separate HDR mode, whether Riwaq was restored after sleep or screen lock, whether the first click worked, and whether F8 restored the controls. A sanitised diagnostic report is optional. Remove account credentials, viewing history and personal information from the report and attachments.
 
 Earlier releases are in the [changelog](docs/CHANGELOG.md).
 
@@ -153,7 +161,7 @@ Earlier releases are in the [changelog](docs/CHANGELOG.md).
 
 ### Privacy and limits
 
-- The [privacy policy](PRIVACY.md) ([العربية](PRIVACY.ar.md)) explains what stays on your device, what is sent and to whom. It is also in **Settings → System & diagnostics → Privacy**.
+- The [privacy policy 1.5](PRIVACY.md) ([العربية](PRIVACY.ar.md)) explains what stays on your device, what is sent and to whom. It is also in **Settings → System & diagnostics → Privacy**.
 - Keys and accounts are stored encrypted on your machine. Riwaq never asks for platform passwords. It sends your viewing history only to platforms where you turn tracking on.
 - The notification inbox reads Riwaq's public notice file from GitHub when Riwaq opens and every 15 minutes, sending nothing about you. You can turn it off in the notifications window.
 - Optional usage counts are off by default. They send a random device identifier, app version and platform only; no viewing history or account. Consent never syncs. [Admin setup and limits](docs/ADMIN.md#usage-dashboard).

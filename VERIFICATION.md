@@ -1,5 +1,44 @@
 # Verification — Riwaq
 
+## 2026-12-07 — 0.58.0 Beta final release qualification
+
+**NO-GO at this checkpoint.** The owner accepts the deferral of the six
+long-duration trials, sleep/lock, production-identity install lifecycle and
+hardware HDR. The mandatory short foreground, input, recovery and packaged
+playback checks still need the interactive Windows desktop. That console was
+active and permission for the short native suite was pending. No merge, tag,
+release workflow or publication was performed.
+[Arabic report](docs/Riwaq-v0.58.0-Final-Release-AR.md)
+
+- PR #164 branch and pull ref `dc8fdecacc3cebd07de86ba6fa8f9a5ec68ab44b`, tree
+  `7802c3b0d3e23667518063c617c5e43fa22ba214`. Exact production implementation
+  `257e8c73680094339538d4f55228feddcb2c23a8`, tree
+  `4d533e4bc17ca9d5b3f19f441a58987876011d07`. The later verification
+  candidate changed fixtures, tests and contribution notes; the final incoming
+  changes were documents and evidence. The source CI for `dc8fdec` passed.
+- Windows 11 x64 build 26300, Node 24.19.0 and npm 11.17.0. Clean locked install,
+  pinned MPV, format, desktop build and web build passed. Unit 1,603/1,609,
+  zero failures and six skips (five symlink permissions and the generic sparse
+  test). The dedicated NTFS fixture allocated 65,536 bytes for a logical 1 GiB
+  file. All 14 Chromium suites passed, including feedback 26/26 and 24 rendered
+  companion geometry measurements with zero center deviation.
+- The scoped local 3b fixture correction verifies advancing playback after
+  inactive restore while testing with `pauseOnMinimize` off. Syntax, formatting
+  and 34 focused model checks passed. The current native outcome and the first
+  window to take foreground in the previously observed embedded restore remain
+  unverified. Round 7 native playback, F8, D5, recovery and smoke evidence is
+  historical and remains attached to the Round 7 runtime.
+- NSIS and portable x64 built locally without publishing. Their extracted
+  `Riwaq.exe`, ASAR and all 25 bundled MPV executables and libraries match
+  `win-unpacked`. Package checks verified version 0.58.0, policy 1.5, the bundled
+  wordmark and OFL, no administrative tool, `ws@8.23.0` and `cross-spawn@7.1.2`.
+  The Windows executables are unsigned. Actual portable and unpacked playback,
+  and installer wizard/installed-application operation, are unverified on this
+  build. Local SHA-256 values are in the report and evidence archive.
+- `npm audit --omit=dev` returned four high entries from the inherited `ip`
+  chain and zero critical findings; the established reachability assessment
+  remains as previously documented. #162 stays open.
+
 ## 2026-12-07 — 0.58.0 Beta, Claude remediation round 7
 
 **NO-GO for release; ready for independent Windows verification (round 8).**
