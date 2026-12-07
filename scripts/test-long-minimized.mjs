@@ -48,9 +48,14 @@
 // the result shows the gap and Riwaq's suspend/resume/lock/unlock counts.
 //
 // Build first (npm run build).
-//   node scripts/test-long-minimized.mjs --mode browse --minutes 60
-//   node scripts/test-long-minimized.mjs --mode paused --minutes 60 --foreign
-//   node scripts/test-long-minimized.mjs --mode paused-separate --minutes 60
+//   node scripts/test-long-minimized.mjs --mode browse --minutes 60 --dedicated
+//   node scripts/test-long-minimized.mjs --mode paused --minutes 60 --foreign --dedicated
+//   node scripts/test-long-minimized.mjs --mode paused-separate --minutes 60 --dedicated
+// Round 7: `--dedicated` is the operator's statement that this is a
+// dedicated, authorized Windows session (required from ten minutes);
+// `failed` names each condition a FAIL missed (scripts/fixtures/
+// long-verdict.mjs), and a traced viewing run passes only when the page saw
+// the first press in a fresh report from the same HUD generation.
 // Results: .cache/long-minimized/<mode>-<time>.json, rewritten at every
 // observation, so an interrupted run keeps what it saw.
 import { spawn } from "node:child_process";
@@ -73,10 +78,12 @@ import {
   rootAt,
   SC_MINIMIZE,
   SC_RESTORE,
+  sessionFacts,
   topWindowsOf,
   topmost,
 } from "./native-fixture.mjs";
 import { idleMs, watchWindowEvents } from "./fixtures/window-events.mjs";
+import { longVerdict, mayStart } from "./fixtures/long-verdict.mjs";
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -88,6 +95,19 @@ if (!["browse", "paused", "paused-separate"].includes(mode))
 const holdMs = Number(arg("minutes", "60")) * 60000;
 const intervalMs = Number(arg("interval", "15")) * 1000;
 const foreign = process.argv.includes("--foreign");
+// Round 7: a spell of ten minutes or more is run only in a dedicated,
+// authorized Windows session (never the owner's active one, which this
+// harness would keep minimised for an hour); the operator says so.
+const dedicated = process.argv.includes("--dedicated");
+const allowed = mayStart({ holdMs, dedicated });
+if (!allowed.ok) {
+  console.error(
+    allowed.reason === "needs-dedicated-session"
+      ? "A spell of ten minutes or more runs only in a dedicated, authorized Windows session, never the owner's active one. Add --dedicated to state that this session is one."
+      : "--minutes must be a positive number",
+  );
+  process.exit(2);
+}
 const output = resolve(".cache/long-minimized");
 mkdirSync(output, { recursive: true });
 const file = join(
@@ -99,6 +119,8 @@ const result = {
   holdMs,
   intervalMs,
   foreign,
+  // Session numbers and flags only (no user, machine or window names).
+  environment: { dedicated, ...sessionFacts() },
   pass: false,
   process: { pid: null, exit: null, harnessClosed: false },
   cdp: [],
@@ -649,15 +671,22 @@ try {
     result.viewing = await call("diagnostics")
       .then((d) => ({ active: d.controls.active, visible: d.controls.visible }))
       .catch((e) => ({ error: e.message }));
-  result.pass =
-    result.windowEventsAvailable &&
-    !classify().unexpectedRestore &&
-    !result.events.some((e) => e.kind.startsWith("unexpected")) &&
-    (!foreign ||
-      result.observations.every((o) => o.foreground === "independent")) &&
-    result.firstInput.acted &&
-    (mode === "browse" ||
-      (result.pausedAfterRestore && result.viewing?.active === true));
+  const verdict = longVerdict({
+    mode,
+    trace,
+    foreign,
+    windowEventsAvailable: result.windowEventsAvailable,
+    unexpectedRestore: classify().unexpectedRestore,
+    unexpectedEvents: result.events.some((e) =>
+      e.kind.startsWith("unexpected"),
+    ),
+    observations: result.observations,
+    firstInput: result.firstInput,
+    pausedAfterRestore: result.pausedAfterRestore,
+    viewing: result.viewing,
+  });
+  result.pass = verdict.pass;
+  result.failed = verdict.reasons;
 } catch (error) {
   result.error = error.message;
 } finally {
@@ -707,7 +736,12 @@ try {
       result.exitTrace = { error: error.code || error.name };
     }
   result.classification = classify();
-  if (result.classification.unexpectedRestore) result.pass = false;
+  if (result.classification.unexpectedRestore) {
+    result.pass = false;
+    result.failed = [
+      ...new Set([...(result.failed || []), "unexpected-restore"]),
+    ];
+  }
   record();
   console.log(
     `${result.pass ? "PASS" : "FAIL"} ${mode}: held ${Math.round((result.heldMs || 0) / 1000)} s` +

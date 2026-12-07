@@ -277,6 +277,27 @@ const nextProcess = kernel32.func(
 );
 const closeSnapshot = kernel32.func("bool __stdcall CloseHandle(void *h)");
 user32.func("void * __stdcall SetThreadDpiAwarenessContext(intptr_t c)")(-4);
+const sessionOf = kernel32.func(
+  "bool __stdcall ProcessIdToSessionId(uint32 pid, _Out_ uint32 *session)",
+);
+const consoleSessionApi = kernel32.func(
+  "uint32 __stdcall WTSGetActiveConsoleSessionId()",
+);
+const metricApi = user32.func("int __stdcall GetSystemMetrics(int i)");
+/**
+ * This process's Windows session against the console's, and whether it is
+ * a remote session (numbers and a flag only; no user or machine names).
+ */
+export function sessionFacts() {
+  const out = [0];
+  const session = sessionOf(process.pid, out) ? out[0] : null;
+  const consoleSession = consoleSessionApi();
+  return {
+    session,
+    consoleSession: consoleSession === 0xffffffff ? null : consoleSession,
+    remote: metricApi(0x1000) !== 0,
+  };
+}
 const Point = koffi.struct("R3Point", { x: "long", y: "long" });
 const Rect = koffi.struct("R3Rect", {
   left: "long",
