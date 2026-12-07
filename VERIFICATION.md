@@ -2,42 +2,51 @@
 
 ## 2026-12-07 — 0.58.0 Beta final release qualification
 
-**NO-GO at this checkpoint.** The owner accepts the deferral of the six
-long-duration trials, sleep/lock, production-identity install lifecycle and
-hardware HDR. The mandatory short foreground, input, recovery and packaged
-playback checks still need the interactive Windows desktop. That console was
-active and permission for the short native suite was pending. No merge, tag,
-release workflow or publication was performed.
-[Arabic report](docs/Riwaq-v0.58.0-Final-Release-AR.md)
+**GO for Beta with the owner's accepted limitations.** Native Windows and
+packaged-runtime gates passed. The six prolonged minimization trials,
+sleep/lock, production-identity NSIS lifecycle, and hardware HDR remain
+deferred. The recorded prolonged input loss has no confirmed resolution.
+[#162](https://github.com/ABADIOSA/riwaq/issues/162) remains open.
+[Arabic qualification and release report](docs/Riwaq-v0.58.0-Final-Release-AR.md)
 
-- PR #164 branch and pull ref `dc8fdecacc3cebd07de86ba6fa8f9a5ec68ab44b`, tree
-  `7802c3b0d3e23667518063c617c5e43fa22ba214`. Exact production implementation
-  `257e8c73680094339538d4f55228feddcb2c23a8`, tree
-  `4d533e4bc17ca9d5b3f19f441a58987876011d07`. The later verification
-  candidate changed fixtures, tests and contribution notes; the final incoming
-  changes were documents and evidence. The source CI for `dc8fdec` passed.
-- Windows 11 x64 build 26300, Node 24.19.0 and npm 11.17.0. Clean locked install,
-  pinned MPV, format, desktop build and web build passed. Unit 1,603/1,609,
-  zero failures and six skips (five symlink permissions and the generic sparse
-  test). The dedicated NTFS fixture allocated 65,536 bytes for a logical 1 GiB
-  file. All 14 Chromium suites passed, including feedback 26/26 and 24 rendered
-  companion geometry measurements with zero center deviation.
-- The scoped local 3b fixture correction verifies advancing playback after
-  inactive restore while testing with `pauseOnMinimize` off. Syntax, formatting
-  and 34 focused model checks passed. The current native outcome and the first
-  window to take foreground in the previously observed embedded restore remain
-  unverified. Round 7 native playback, F8, D5, recovery and smoke evidence is
-  historical and remains attached to the Round 7 runtime.
-- NSIS and portable x64 built locally without publishing. Their extracted
-  `Riwaq.exe`, ASAR and all 25 bundled MPV executables and libraries match
-  `win-unpacked`. Package checks verified version 0.58.0, policy 1.5, the bundled
-  wordmark and OFL, no administrative tool, `ws@8.23.0` and `cross-spawn@7.1.2`.
-  The Windows executables are unsigned. Actual portable and unpacked playback,
-  and installer wizard/installed-application operation, are unverified on this
-  build. Local SHA-256 values are in the report and evidence archive.
-- `npm audit --omit=dev` returned four high entries from the inherited `ip`
-  chain and zero critical findings; the established reachability assessment
-  remains as previously documented. #162 stays open.
+- Windows 11 x64 with Node 24.19.0. The incoming PR head was `dc8fdec`, tree
+  `7802c3b0d3e23667518063c617c5e43fa22ba214`. The final native checkout was
+  `fd4c0ed892b218ef9c2d81868e7ff2ece7e4d992`, tree
+  `bdc5909f12614056bfb42510945832582593c934`. Its production inputs match
+  `257e8c73680094339538d4f55228feddcb2c23a8`. The 3b fixture fix
+  `48da65f` verified advancing playback during restore.
+- Locked installation, pinned MPV, format, desktop and web builds passed.
+  Unit 1,603/1,609, zero failures and six skips. Dedicated NTFS allocation
+  was 65,536 bytes for a logical 1 GiB. All 14 Chromium suites passed,
+  including feedback 26/26, and all 24 Windows layout measurements had
+  zero center deviation. The production audit retained four high entries
+  from the inherited `ip` chain and zero critical findings.
+- Actual pinned MPV V2–V6 passed, with activation only in V5. Source HUD
+  separate 63/63. The first embedded run had external-window interference
+  and recorded main-to-HUD activation at one 3a restore. In fresh controlled
+  3a comparisons WinForms retained foreground with and without HUD, and
+  the 13/13 embedded follow-up also verified the first HUD click, R1/R2,
+  recreation and native D1/D2 dialog input. The fixture exposed only the
+  disposable covered HUD without activation and rechecked native ownership
+  before input. This evidence does not establish a cause for the earlier
+  foreground observation. D3/D4 real clicks and D5 confirmed lowering passed.
+- With 1,500 ms delay, 12f and 12g passed for both starting layouts in source
+  and `win-unpacked`. Each 12f caught WinForms acquiring foreground while MPV
+  was still minimized, then a quiet show. Each 12g recorded one authorized
+  activation. The raw embedded fixture's unrelated blocked 3a return is
+  covered by the independent 13/13 run above.
+- Native minimize/restore 11/11, page recovery 8/8 and smoke 16/16 with no
+  renderer errors. Actual PageRecovery deferred an injected busy-renderer
+  event until a native Stop, then a guarded Enter dismissed its native
+  dialog. Windows F8 worked with a suspended MPV; Windows' positive detector
+  branch stayed unverified. Profile durability passed.
+- Both local x64 packages built with publishing disabled. Their matching
+  app and ASAR contain policy 1.5, the offline wordmark and OFL, pinned MPV,
+  `ws@8.23.0`, `cross-spawn@7.1.2`, and exclude the admin tool. Portable
+  playback, DPAPI, offline wordmark and compatibility recovery passed.
+  Source and `win-unpacked` passed playing and paused F8, a first native Stop
+  click and subtitle metadata preservation. Ordinary source and portable
+  executions produced no exit trace. Installed NSIS operation is deferred.
 
 ## 2026-12-07 — 0.58.0 Beta, Claude remediation round 7
 
