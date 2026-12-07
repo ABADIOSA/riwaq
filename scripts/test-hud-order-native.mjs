@@ -52,7 +52,11 @@
 // transition log's `window` and `focus` entries. A step whose click point
 // was covered by an unrelated window, or whose observer did not cover it,
 // prints BLOCKED (`blocked`, the window's class and process, never a
-// title) and still fails the run.
+// title) and still fails the run. D2-D4 find the Wait button among the
+// dialog's descendants (a task dialog's buttons sit below its DirectUIHWND,
+// where GetDlgItem never looked; scripts/fixtures/dialog-button.mjs) and
+// press it only while the same dialog holds the foreground and Windows hits
+// that very button (`buttonChildHit`); nothing invokes it otherwise.
 //
 // Real Electron, the real HUD window, bundled MPV, a local synthetic source
 // and an independent WinForms program in its own process, overlapping the
