@@ -320,8 +320,10 @@ const scanOf = user32.func(
 const findApi = user32.func(
   "void * __stdcall FindWindowExW(void *parent, void *after, str16 cls, str16 title)",
 );
-const dialogItem = user32.func(
-  "void * __stdcall GetDlgItem(void *dialog, int id)",
+const controlId = user32.func("int __stdcall GetDlgCtrlID(void *h)");
+const enabledApi = user32.func("bool __stdcall IsWindowEnabled(void *h)");
+const textApi = user32.func(
+  "int __stdcall GetWindowTextW(void *h, void *text, int chars)",
 );
 const classNameApi = user32.func(
   "int __stdcall GetClassNameW(void *h, void *name, int max)",
@@ -362,6 +364,8 @@ export function pidOf(h) {
 }
 /** Root window at a physical screen point. */
 export const rootAt = (p) => handleOf(ancestor(fromPoint(p), 2));
+/** The deepest window Windows hit-tests at a physical screen point. */
+export const windowAt = (p) => handleOf(fromPoint(p));
 export const foreground = () => handleOf(foregroundApi());
 export const isIconic = (h) => !!iconicApi(H(h));
 export const isVisible = (h) => !!visibleApi(H(h));
@@ -383,9 +387,6 @@ export function windowClass(h) {
 /** A message box (class #32770) by its exact title, or "0". */
 export const dialogWindow = (title) =>
   handleOf(findApi(null, null, "#32770", title));
-// Electron's TaskDialogIndirect assigns noLink custom buttons IDs 100 + index.
-export const dialogButton = (dialog, index) =>
-  handleOf(dialogItem(H(dialog), 100 + index));
 export function windowRect(h) {
   const r = {};
   rectApi(H(h), r);
@@ -575,6 +576,42 @@ const enumWindows = user32.func(
 const enumChildren = user32.func(
   "bool __stdcall EnumChildWindows(void *parent, R3EnumProc *cb, intptr_t l)",
 );
+/**
+ * Every descendant of a message box, read only (round 7: a task dialog's
+ * buttons sit below its DirectUIHWND, where GetDlgItem never looks).
+ * Text is read only for Button controls, which in these rows carry the
+ * test's own labels. scripts/fixtures/dialog-button.mjs picks the button.
+ */
+export function dialogDescendants(dialog) {
+  const all = [];
+  enumChildren(
+    H(dialog),
+    (h) => {
+      if (all.length >= 200) return false;
+      const cls = windowClass(h);
+      let text = "";
+      if (cls.toLowerCase() === "button") {
+        const buffer = Buffer.alloc(130);
+        const n = textApi(h, buffer, 64);
+        text = n > 0 ? buffer.toString("utf16le", 0, n * 2) : "";
+      }
+      all.push({
+        hwnd: handleOf(h),
+        pid: pidOf(h),
+        cls,
+        id: controlId(h),
+        text,
+        visible: isVisible(h),
+        enabled: !!enabledApi(h),
+        root: handleOf(ancestor(h, 2)),
+        rect: windowRect(h),
+      });
+      return true;
+    },
+    0,
+  );
+  return all;
+}
 export function mpvNativeWindow(pid, parent) {
   if (!parent) return handleOf(mpvTopWindow(pid));
   let found = "0";

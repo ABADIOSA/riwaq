@@ -77,7 +77,6 @@ import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import koffi from "koffi";
 import { windowTick } from "./fixtures/window-events.mjs";
 import {
   classifyRestore,
@@ -89,7 +88,7 @@ import {
   addonServer,
   clickAt,
   delay,
-  dialogButton,
+  dialogDescendants,
   dialogWindow,
   foreground,
   foreignApp,
@@ -111,11 +110,17 @@ import {
   startViewing,
   topmost,
   until,
+  windowAt,
   windowClass,
   windowHandles,
   windowRect,
   zOrder,
 } from "./native-fixture.mjs";
+import {
+  parseUiaAnswer,
+  pickDialogButton,
+  pressAllowed,
+} from "./fixtures/dialog-button.mjs";
 
 const output = resolve(".cache/hud-order-native");
 mkdirSync(output, { recursive: true });
@@ -135,38 +140,42 @@ const save = () =>
   );
 
 const run = promisify(execFile);
-const user32 = koffi.load("user32.dll");
-const getWindowText = user32.func(
-  "int __stdcall GetWindowTextW(void *hwnd, _Out_ void *text, int chars)",
-);
-const getAncestor = user32.func(
-  "void * __stdcall GetAncestor(void *hwnd, uint32 flags)",
-);
 
-// TaskDialogIndirect may draw a button without exposing a classic child
-// HWND. UI Automation reads the one exact button's bounds, without invoking it.
+// Round 7: Electron 44.9.3 opens a message box with TaskDialogIndirect, whose
+// buttons are Button controls below its DirectUIHWND (dialog → DirectUIHWND
+// → CtrlNotifySink → Button), so the dialog's descendants are walked (read
+// only) and scripts/fixtures/dialog-button.mjs picks the one button. Only if
+// that finds none does UI Automation read the exact button's bounds (and its
+// handle when it has one). Nothing here invokes the button: the row's answer
+// must come from a physical press.
+const WAIT_ID = 100; // noLink custom button 0 (message_box_win.cc kIDStart)
 const waitButtonBounds = String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]([long]$env:RIWAQ_PROBE_HWND))
-if ($root.Current.ProcessId -ne [int]$env:RIWAQ_PROBE_PID) { exit 1 }
-$name = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Wait')
+if ($root.Current.ProcessId -ne [int]$env:RIWAQ_PROBE_PID) { '{"error":"other-process"}'; exit 0 }
+$button = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+$seen = 0
 for ($i = 0; $i -lt 8; $i++) {
-  $items = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $name) | Where-Object {
-    $_.Current.Name -ceq 'Wait' -and $_.Current.ProcessId -eq [int]$env:RIWAQ_PROBE_PID -and
-    $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
-    $_.Current.IsEnabled -and !$_.Current.IsOffscreen
+  $all = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $button))
+  $seen = $all.Count
+  $items = @($all | Where-Object {
+    $_.Current.ProcessId -eq [int]$env:RIWAQ_PROBE_PID -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and
+    ($_.Current.Name -replace '&(&?)', '$1') -ceq 'Wait' -and
+    ($_.Current.AutomationId -eq '' -or $_.Current.AutomationId -eq [string]$env:RIWAQ_PROBE_ID)
   })
   if ($items.Count -eq 1) {
     $r = $items[0].Current.BoundingRectangle
     if (!$r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0) {
-      [pscustomobject]@{x=[int]$r.Left;y=[int]$r.Top;width=[int]$r.Width;height=[int]$r.Height} | ConvertTo-Json -Compress
+      [pscustomobject]@{x=[int]$r.Left;y=[int]$r.Top;width=[int]$r.Width;height=[int]$r.Height;hwnd=[string]$items[0].Current.NativeWindowHandle} | ConvertTo-Json -Compress
       exit 0
     }
   }
+  if ($items.Count -gt 1) { '{"error":"ambiguous"}'; exit 0 }
   Start-Sleep -Milliseconds 120
 }
-exit 2`;
+[pscustomobject]@{error='not-found';buttons=$seen} | ConvertTo-Json -Compress
+exit 0`;
 
 const ownedDialog = (h, title, pid) =>
   h !== "0" && isWindow(h) && pidOf(h) === pid && dialogWindow(title) === h;
@@ -177,23 +186,33 @@ const centre = (r) => ({
 
 async function findWaitButton(dialog, title, pid) {
   if (!ownedDialog(dialog, title, pid)) return { error: "dialog changed" };
-  const child = dialogButton(dialog, 0);
-  if (
-    child !== "0" &&
-    pidOf(child) === pid &&
-    isVisible(child) &&
-    String(getAncestor(BigInt(child), 2)) === dialog
-  ) {
-    const text = Buffer.alloc(128);
-    const length = getWindowText(BigInt(child), text, 64);
-    const rect = windowRect(child);
-    if (
-      text.toString("utf16le", 0, length * 2) === "Wait" &&
-      rect.width > 0 &&
-      rect.height > 0
-    )
-      return { source: "native child HWND", point: centre(rect) };
+  const rect = windowRect(dialog);
+  const want = { dialog, pid, label: "Wait", id: WAIT_ID, rect };
+  // The tree can still be filling in right after the dialog appears.
+  let native = null;
+  for (let i = 0; i < 8; i++) {
+    native = pickDialogButton(dialogDescendants(dialog), want);
+    if (native.hwnd || native.error === "ambiguous") break;
+    await delay(120);
   }
+  if (native.hwnd)
+    return {
+      source: "native descendant HWND",
+      hwnd: native.hwnd,
+      by: native.by,
+      point: native.point,
+      rect: native.rect,
+      tree: {
+        descendants: native.descendants,
+        buttons: native.buttons,
+      },
+    };
+  const tree = {
+    descendants: native.descendants,
+    buttons: native.buttons,
+    error: native.error,
+  };
+  if (native.error === "ambiguous") return { error: "ambiguous", tree };
   try {
     const { stdout } = await run(
       "powershell.exe",
@@ -212,21 +231,61 @@ async function findWaitButton(dialog, title, pid) {
           ...process.env,
           RIWAQ_PROBE_HWND: dialog,
           RIWAQ_PROBE_PID: String(pid),
+          RIWAQ_PROBE_ID: String(WAIT_ID),
         },
       },
     );
-    const rect = JSON.parse(stdout);
-    if (
-      ownedDialog(dialog, title, pid) &&
-      [rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) &&
-      rect.width > 0 &&
-      rect.height > 0
-    )
-      return { source: "UI Automation exact Wait button", point: centre(rect) };
-    return { error: "dialog or button bounds changed" };
+    const answer = parseUiaAnswer(stdout);
+    if (answer.error) return { error: `uia-${answer.error}`, tree };
+    if (!ownedDialog(dialog, title, pid))
+      return { error: "dialog changed", tree };
+    // A handle UI Automation names must be a button of this very dialog.
+    if (answer.hwnd) {
+      const named = pickDialogButton(dialogDescendants(dialog), want);
+      if (named.hwnd && named.hwnd !== answer.hwnd)
+        return { error: "uia-handle-disagrees", tree };
+    }
+    return {
+      source: "UI Automation exact Wait button",
+      hwnd: answer.hwnd,
+      by: "uia",
+      point: answer.point,
+      rect: answer.rect,
+      tree,
+    };
   } catch (error) {
-    return { error: error.code ?? error.name };
+    return { error: error.code ?? error.name, tree };
   }
+}
+
+/**
+ * Presses the Wait button with a real mouse press, only when every fact read
+ * right before the press holds (scripts/fixtures/dialog-button.mjs
+ * pressAllowed): the same dialog of the same process, in front, the point
+ * inside it, Windows' hit there the dialog and, with a handle, the button.
+ */
+async function pressWait(found, title, pid, button) {
+  const facts = () => ({
+    dialog: found,
+    owned: ownedDialog(found, title, pid),
+    front: foreground(),
+    dialogRect: windowRect(found),
+    point: button.point,
+    rootHit: rootAt(button.point),
+    childHit: windowAt(button.point),
+    button: button.hwnd,
+  });
+  const before = pressAllowed(facts());
+  if (!before.ok) return { sent: false, refused: before.reason };
+  let refused = null;
+  const click = await clickAt(button.point, found, {
+    beforeHit: () => {
+      const now = pressAllowed(facts());
+      if (!now.ok) refused = now.reason;
+      assert.ok(now.ok, `the native Wait press is allowed (${now.reason})`);
+    },
+  }).catch((error) => ({ sent: false, error: error.message }));
+  return refused ? { ...click, sent: false, refused } : click;
 }
 
 /** Everything Windows says about the windows that matter, at one moment. */
@@ -715,16 +774,10 @@ async function mode(separate) {
         });
         const button = await findWaitButton(found, title, electronPid);
         const buttonHit = button.point ? rootAt(button.point) : null;
-        const click =
-          buttonHit === found &&
-          (await clickAt(button.point, found, {
-            beforeHit: () =>
-              assert.ok(
-                ownedDialog(found, title, electronPid) &&
-                  foreground() === found,
-                "the exact isolated dialog owns foreground before the native Wait click",
-              ),
-          }).catch((error) => ({ sent: false, error: error.message })));
+        const buttonChildHit = button.point ? windowAt(button.point) : null;
+        const click = button.point
+          ? await pressWait(found, title, electronPid, button)
+          : null;
         const delivered =
           click &&
           click.sent &&
@@ -752,6 +805,7 @@ async function mode(separate) {
           hitHwnd: seen.hitHwnd,
           button,
           buttonHit,
+          buttonChildHit,
           buttonClick: click || null,
           delivered: !!delivered,
           dismissed: !!dismissed,
