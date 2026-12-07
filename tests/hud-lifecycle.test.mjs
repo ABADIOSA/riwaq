@@ -87,7 +87,10 @@ test("closeHud stops the old HUD's events first and hands the front back only fr
 });
 
 test("placeHud has one withdrawal path; a loading HUD is withdrawn, not left on screen", () => {
-  const place = between('function placeHud(origin = "update") {', "function reconcileWindow(");
+  const place = between(
+    'function placeHud(origin = "update") {',
+    "function reconcileWindow(",
+  );
   // The round-3 early return that left a loading HUD visible is gone.
   assert.doesNotMatch(place, /!hudReady \|\|/);
   assert.match(place, /loaded: hudReady,/);
