@@ -180,12 +180,14 @@ test("presentAction: wait, restore a minimised window, show a hidden one only af
 
 test("mpvMayActivate: Riwaq at the request and at presentation, nothing else", () => {
   for (const a of ["main", "hud", "mpv"]) {
-    for (const b of ["main", "hud", "mpv", "none"])
+    for (const b of ["main", "hud", "mpv"])
       assert.equal(mpvMayActivate(a, b), true, `${a} → ${b}`);
-    for (const b of ["other", "riwaq", null, undefined])
+    // Round 7 review: an empty foreground ("none") or an unread one
+    // ("unknown", null) is not Riwaq holding it, so it authorizes nothing.
+    for (const b of ["none", "unknown", "other", "riwaq", null, undefined])
       assert.equal(mpvMayActivate(a, b), false, `${a} → ${b}`);
   }
-  for (const a of ["other", "riwaq", "none", null])
+  for (const a of ["other", "riwaq", "none", "unknown", null])
     for (const b of ["main", "hud", "mpv", "none", "other"])
       assert.equal(mpvMayActivate(a, b), false, `${a} → ${b}`);
 });
@@ -264,11 +266,57 @@ test("asked from Riwaq and Riwaq still in front at presentation: MPV is brought 
     );
     await h.player.stop();
   }
-  // The old MPV went and left nothing in front: still Riwaq's start.
-  const none = harness({ fronts: ["mpv", "none"] });
-  await none.player.start(none.args);
-  assert.ok(none.steps.includes("activate:4000"));
-  await none.player.stop();
+  // The old MPV went and Windows handed the front to Riwaq's own window:
+  // still Riwaq's start (a replacement within a viewing, autoplay).
+  for (const after of ["main", "hud"]) {
+    const h = harness({ fronts: ["mpv", after] });
+    await h.player.start(h.args);
+    assert.ok(h.steps.includes("activate:4000"), after);
+    await h.player.stop();
+  }
+});
+
+test("round 7: an empty or unread front at presentation never activates MPV", async () => {
+  // The old MPV went and left nothing in front, a transition with no
+  // foreground, the secure desktop, or a Win32 read that failed: the window
+  // is presented quietly (on top, `--ontop`), and the viewer's first click
+  // activates it. Nothing proves the viewer is still with Riwaq.
+  for (const later of ["none", "unknown"]) {
+    const h = harness({ fronts: ["mpv", later] });
+    await h.player.start(h.args);
+    assert.ok(!h.steps.some((s) => s.startsWith("activate:")), later);
+    assert.deepEqual(
+      shown(h).map((w) => [w.result, w.activate, w.front]),
+      [["shown", false, later]],
+      later,
+    );
+    await h.player.stop();
+  }
+  // The request itself made with nothing (or nothing readable) in front.
+  for (const first of ["none", "unknown"]) {
+    const h = harness({ fronts: [first, "main"] });
+    await h.player.start(h.args);
+    assert.ok(!h.steps.some((s) => s.startsWith("activate:")), first);
+    await h.player.stop();
+  }
+  // A front that cannot be read at all (the reader throws, or answers
+  // nothing) is logged as "unknown", never as an empty foreground.
+  for (const broken of [
+    () => {
+      throw new Error("read failed");
+    },
+    () => null,
+  ]) {
+    const h = harness({ fronts: ["main"] });
+    h.player.windowFront = broken;
+    await h.player.start(h.args);
+    assert.ok(!h.steps.some((s) => s.startsWith("activate:")));
+    assert.deepEqual(
+      shown(h).map((w) => [w.result, w.activate, w.front]),
+      [["shown", false, "unknown"]],
+    );
+    await h.player.stop();
+  }
 });
 
 test("12f: the viewer leaves after the request: the front read at presentation keeps MPV back", async () => {

@@ -175,7 +175,7 @@ import {
   RESTORE_FRAME_MS,
   RestoreProbe,
   SettlePasses,
-  frontRole,
+  frontFor,
   hudPolicy,
   mayAskNow,
 } from "../core/window-life.mjs";
@@ -1081,31 +1081,34 @@ function closeHud(reason = "replaced") {
 }
 /**
  * Who holds the foreground (core/window-life.mjs frontRole), from Win32 on
- * Windows; Electron's flags elsewhere (tests, development). `native` is
- * MPV's own window in the separate layout (`separateNative`), or null.
+ * Windows, where a read that fails is "unknown" and allows nothing
+ * (core/window-life.mjs frontFor, round 7 review): Electron's flags are
+ * only used elsewhere (tests, development). `native` is MPV's own window in
+ * the separate layout (`separateNative`), or null.
  */
 function hudFront(native) {
-  const main =
-    window && !window.isDestroyed()
-      ? handleOf(window.getNativeWindowHandle())
-      : null;
-  if (process.platform === "win32") {
-    try {
-      return frontRole({
-        ...foregroundWindow(),
-        main,
+  if (process.platform === "win32")
+    return frontFor({
+      native: true,
+      read: foregroundWindow,
+      ids: {
+        main:
+          window && !window.isDestroyed()
+            ? handleOf(window.getNativeWindowHandle())
+            : null,
         hud: hud && !hud.isDestroyed() ? hudHandle : null,
         mpv: native?.handle ?? null,
         own: process.pid,
-      });
-    } catch {
-      /* Fall back to Electron's view below. */
-    }
-  }
-  if (hud && !hud.isDestroyed() && hud.isFocused()) return "hud";
-  if (window && !window.isDestroyed() && window.isFocused()) return "main";
-  if (native?.focused) return "mpv";
-  return BrowserWindow.getFocusedWindow() ? "riwaq" : "other";
+      },
+    });
+  return frontFor({
+    flags: () => ({
+      hud: !!hud && !hud.isDestroyed() && hud.isFocused(),
+      main: !!window && !window.isDestroyed() && window.isFocused(),
+      mpv: !!native?.focused,
+      riwaq: !!BrowserWindow.getFocusedWindow(),
+    }),
+  });
 }
 /**
  * The HUD holds the foreground and is about to be hidden or closed: the

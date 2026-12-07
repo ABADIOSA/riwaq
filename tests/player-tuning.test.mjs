@@ -665,7 +665,12 @@ test("main lays the HUD over MPV's own window, on top, and follows it", () => {
   assert.doesNotMatch(order, /stack === "mpv"/);
   assert.match(main, /hudPolicy\(\{\n\s+enabled: overlayEnabled\(\),/);
   assert.match(main, /front = exists \? hudFront\(native\) : "none"/);
-  assert.match(main, /\.\.\.foregroundWindow\(\),/);
+  // On Windows only Win32 says who is in front; a failed read is
+  // "unknown", never Electron's flags (frontFor, round 7 review).
+  assert.match(
+    main,
+    /if \(process\.platform === "win32"\)\n\s+return frontFor\(\{\n\s+native: true,\n\s+read: foregroundWindow,/,
+  );
   assert.match(main, /hudHealth\.usable\(state\)/);
   assert.match(
     main,

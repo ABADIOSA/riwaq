@@ -234,6 +234,8 @@ export class RestoreProbe {
  * - "riwaq": another window of Riwaq's own process (a dialog, a menu).
  * - "other": any window of another program.
  * - "none": no foreground window (a switch in progress, the lock screen).
+ * - "unknown": Win32 could not be read (`frontFor`). Never a front that
+ *   allows anything.
  *
  * Handles compare by value (koffi 3 gives BigInt pointers).
  */
@@ -244,6 +246,42 @@ export function frontRole({ handle, pid, main, hud, mpv, own } = {}) {
   if (mpv && handle === mpv) return "mpv";
   if (own && pid === own) return "riwaq";
   return "other";
+}
+
+/**
+ * Who is in front for one decision (main's hudFront), 0.58 round 7 review:
+ * on Windows (`native`) only from Win32 (`read()`, electron/video-host.mjs
+ * foregroundWindow). A read that throws or answers nothing usable is
+ * "unknown", never Electron's own focus flags: those are the state
+ * Electron last recorded, not who holds the foreground now, and a stale
+ * "main" would let a placement hand the focus to the HUD, MPV's window be
+ * activated or a question open while another program is in front. An
+ * empty foreground read successfully stays "none".
+ *
+ * Elsewhere (tests, development on another system) Electron's flags are
+ * all there is: `flags()` answers `{ hud, main, mpv, riwaq }`.
+ */
+export function frontFor({ native = false, read, ids = {}, flags } = {}) {
+  if (native) {
+    let fg;
+    try {
+      fg = read();
+    } catch {
+      return "unknown";
+    }
+    if (!fg || typeof fg !== "object") return "unknown";
+    return frontRole({ ...fg, ...ids });
+  }
+  let f = {};
+  try {
+    f = flags?.() || {};
+  } catch {
+    return "unknown";
+  }
+  if (f.hud) return "hud";
+  if (f.main) return "main";
+  if (f.mpv) return "mpv";
+  return f.riwaq ? "riwaq" : "other";
 }
 
 /** Riwaq itself is in front: its main window, its HUD or its MPV window. */
@@ -304,7 +342,8 @@ export function focusFrom({ separate = false, front = "none" } = {}) {
  *   clicks, and MPV's own controller stands in (`covered: false`). With no
  *   foreground window, or one of Riwaq's dialogs in front, a HUD already
  *   standing over MPV stays without being raised or focused, and one that
- *   is not is not shown.
+ *   is not is not shown. A front Win32 could not report ("unknown")
+ *   withdraws it.
  * - `focus`: the HUD takes the focus only from Riwaq's main window or, in
  *   the separate layout, its MPV window, so the first press on the controls
  *   is not eaten by an activation (docs/PLAYER-INPUT-2026-10-15.md); never
@@ -372,6 +411,9 @@ export function hudPolicy({
       reason: null,
     };
   if (front === "other") return withdraw("other-front");
+  // Win32 could not be read (frontFor): a topmost HUD might stand over a
+  // program in front, so it is withdrawn and MPV's controller stands in.
+  if (front === "unknown") return withdraw("unknown-front");
   if (visible && topmost)
     return {
       show: true,

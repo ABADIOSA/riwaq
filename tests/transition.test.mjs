@@ -189,9 +189,12 @@ test("mpvMayActivate: MPV's window may take the foreground only from Riwaq's own
     assert.equal(mpvMayActivate(front, null), false, `${front}, unreadable`);
   }
   // Read again at presentation: a viewer who moved to another program (or
-  // a dialog of Riwaq's that came up) meanwhile gets a quiet start; the
-  // old MPV's exit leaving nothing in front keeps the answer.
-  assert.equal(mpvMayActivate("mpv", "none"), true);
+  // a dialog of Riwaq's that came up) meanwhile gets a quiet start. Round 7
+  // review: nothing in front ("none") or an unread front ("unknown") no
+  // longer keeps the answer either; only Riwaq's own windows do.
+  assert.equal(mpvMayActivate("mpv", "none"), false);
+  assert.equal(mpvMayActivate("mpv", "unknown"), false);
+  assert.equal(mpvMayActivate("mpv", "main"), true);
   assert.equal(mpvMayActivate("hud", "main"), true);
   assert.equal(mpvMayActivate("main", "other"), false);
   assert.equal(mpvMayActivate("mpv", "riwaq"), false);

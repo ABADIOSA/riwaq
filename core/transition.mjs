@@ -173,11 +173,22 @@ export function runPlacement(gate, env) {
  * window is shown: only when Riwaq (its main window, the HUD or the
  * viewing's MPV) held the foreground as the start was asked for, and still
  * does at the moment of presentation (`now`, read right before the call),
- * so the foreground passes from Riwaq to Riwaq's own player. The old MPV
- * may have gone and left nothing in front ("none"), which keeps the first
- * answer. Another program, one of Riwaq's dialogs, or a front that could
- * not be read (null, or no second read at all) at either read: MPV's
- * window is shown without activation.
+ * so the foreground passes from Riwaq to Riwaq's own player. Another
+ * program, one of Riwaq's dialogs, no foreground window ("none"), or a
+ * front that could not be read ("unknown", null, or no second read at
+ * all) at either read: MPV's window is shown without activation.
+ *
+ * Round 7 review (Codex's V8): an activation Windows first answered
+ * "refused" still moved the foreground to MPV a moment later. Windows'
+ * foreground lock is therefore no boundary, and an activation is asked
+ * only when Riwaq's ownership of the foreground is read, never when it
+ * cannot be established. "None" used to keep the first answer, for an old
+ * MPV that exits holding the foreground; it is also what Win32 reports
+ * while the viewer switches to another program, and none of the 63
+ * presentations recorded in round 7's native evidence had nothing in
+ * front ("other", "riwaq", "hud" or "main"). With nothing in front MPV's window
+ * is shown, on top and without activation; the viewer's first click on it
+ * or the controls activates it.
  *
  * Round 6 (Codex's native runs): the decision used to be made before the
  * spawn and handed to MPV, whose own first show then activated whatever
@@ -196,7 +207,7 @@ export function runPlacement(gate, env) {
 export function mpvMayActivate(atRequest, now) {
   const riwaq = (front) =>
     front === "main" || front === "hud" || front === "mpv";
-  return riwaq(atRequest) && (riwaq(now) || now === "none");
+  return riwaq(atRequest) && riwaq(now);
 }
 
 /**

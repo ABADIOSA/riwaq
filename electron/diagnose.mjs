@@ -346,6 +346,15 @@ export async function runDiagnostics(deps) {
           "برنامج آخر في الواجهة، فتتنحى أدوات رِواق عن نافذة MPV وتعمل أدوات MPV حتى تعود إلى المشاهدة",
         data: c,
       };
+    // Windows did not say who is in front (core/window-life.mjs frontFor):
+    // the HUD steps aside rather than act on a guess, which is worth a look.
+    if (c.separate && c.decision?.reason === "unknown-front")
+      return {
+        status: "warn",
+        detail:
+          "تعذّر على رِواق أن يقرأ من ويندوز النافذة التي في الواجهة، فتتنحى أدوات رِواق عن نافذة MPV وتعمل أدوات MPV حتى تنجح القراءة",
+        data: c,
+      };
     if (c.separate && !(c.visible && c.covered))
       return {
         status: "warn",

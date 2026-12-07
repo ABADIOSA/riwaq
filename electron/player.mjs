@@ -629,7 +629,7 @@ export class Player {
         kind: "start",
         mode: "separate",
         origin: safe ? "restart" : "play",
-        front: frontAtRequest || "none",
+        front: frontAtRequest || "unknown",
         activate: !present,
       });
     this.hangProbe.begin({ session: token, pid: child.pid });
@@ -856,7 +856,8 @@ export class Player {
       kind: "mpv-shown",
       result,
       activate,
-      front: front || "none",
+      // An unread front is never written as "none" (an empty foreground).
+      front: front || "unknown",
       ms: Date.now() - p.began,
       count: p.requests,
     });

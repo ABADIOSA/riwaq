@@ -408,3 +408,116 @@ test("the full diagnostic reports the window's life in counts and times only", a
   c = await check({ ...log.summary(), hung: true });
   assert.equal(c.status, "warn");
 });
+
+// Round 7 review (Codex): a failed Win32 read fell back to Electron's
+// recorded focus flags, and an unread front was logged as "none".
+test("frontFor: on Windows only Win32 names the front; a failed read is unknown, never Electron's flags", async () => {
+  const { frontFor, hudPolicy, mayAskNow, focusFrom } =
+    await import("../core/window-life.mjs");
+  const ids = { main: 11n, hud: 22n, mpv: 33n, own: 100 };
+  const fg = (handle, pid = 999) => ({ handle, pid, owner: null });
+  // Read and named.
+  assert.equal(frontFor({ native: true, read: () => fg(11n), ids }), "main");
+  assert.equal(frontFor({ native: true, read: () => fg(22n), ids }), "hud");
+  assert.equal(frontFor({ native: true, read: () => fg(33n), ids }), "mpv");
+  assert.equal(
+    frontFor({ native: true, read: () => fg(44n, 100), ids }),
+    "riwaq",
+  );
+  assert.equal(frontFor({ native: true, read: () => fg(44n), ids }), "other");
+  // An empty foreground read successfully stays "none".
+  assert.equal(
+    frontFor({ native: true, read: () => fg(null, 0), ids }),
+    "none",
+  );
+  // A read that throws or answers nothing usable is "unknown", and the
+  // Electron flags given beside it are never consulted (a stale "main").
+  let asked = 0;
+  const stale = () => {
+    asked += 1;
+    return { main: true, hud: true };
+  };
+  for (const read of [
+    () => {
+      throw new Error("koffi");
+    },
+    () => null,
+    () => undefined,
+    () => "main",
+    () => 0,
+  ])
+    assert.equal(
+      frontFor({ native: true, read, ids, flags: stale }),
+      "unknown",
+    );
+  assert.equal(asked, 0, "Electron's flags never stand in for Win32");
+  // Elsewhere only the flags exist; a throwing one is unknown too.
+  assert.equal(frontFor({ flags: () => ({ main: true }) }), "main");
+  assert.equal(frontFor({ flags: () => ({ hud: true, main: true }) }), "hud");
+  assert.equal(frontFor({ flags: () => ({ riwaq: true }) }), "riwaq");
+  assert.equal(frontFor({ flags: () => ({}) }), "other");
+  assert.equal(
+    frontFor({
+      flags: () => {
+        throw new Error("destroyed");
+      },
+    }),
+    "unknown",
+  );
+
+  // What an unknown front allows: nothing.
+  assert.equal(focusFrom({ separate: true, front: "unknown" }), false);
+  assert.equal(focusFrom({ separate: false, front: "unknown" }), false);
+  assert.equal(mayAskNow({ front: "unknown" }), false);
+  const ready = { needed: true, exists: true, loaded: true, usable: true };
+  for (const visible of [false, true]) {
+    const plan = hudPolicy({
+      ...ready,
+      separate: true,
+      visible,
+      topmost: visible,
+      front: "unknown",
+    });
+    assert.deepEqual(
+      [plan.show, plan.topmost, plan.focus, plan.handoff, plan.reason],
+      [false, false, false, false, "unknown-front"],
+      `separate, visible ${visible}`,
+    );
+  }
+  // Inside Riwaq's window the HUD stays where it is, never focused.
+  const inside = hudPolicy({ ...ready, separate: false, front: "unknown" });
+  assert.equal(inside.show, true);
+  assert.equal(inside.focus, false);
+  assert.equal(inside.topmost, false);
+  // "none" read successfully keeps round 4's answer: one already over MPV
+  // stays, a new one stays withdrawn.
+  assert.equal(
+    hudPolicy({
+      ...ready,
+      separate: true,
+      visible: true,
+      topmost: true,
+      front: "none",
+    }).show,
+    true,
+  );
+  assert.equal(
+    hudPolicy({ ...ready, separate: true, front: "none" }).reason,
+    "no-front",
+  );
+});
+
+test("main reads the front through frontFor and the diagnostic names an unread front", () => {
+  const main = read("electron/main.mjs");
+  assert.match(main, /return frontFor\(\{\n\s+native: true,/);
+  // Electron's flags only off Windows.
+  assert.match(
+    main,
+    /function hudFront\(native\) \{\n\s+if \(process\.platform === "win32"\)\n\s+return frontFor\(\{[\s\S]+?\}\);\n\s+return frontFor\(\{\n\s+flags:/,
+  );
+  const player = read("electron/player.mjs");
+  assert.doesNotMatch(player, /front: front \|\| "none"/);
+  assert.doesNotMatch(player, /frontAtRequest \|\| "none"/);
+  const diagnose = read("electron/diagnose.mjs");
+  assert.match(diagnose, /c\.decision\?\.reason === "unknown-front"/);
+});
