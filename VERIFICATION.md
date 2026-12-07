@@ -63,7 +63,7 @@ qualification.
 - **Linux, Node 24.22.3.** `npm ci` passed; `npm test` 1,608/1,609, 0
   failures, 1 Windows-only skip; `npm run check`, `npm run build`,
   `npm run build:web` passed; round 7 model tests 139/139.
-  Chromium (Playwright's Chromium): 10 of 14 suites passed so far (`test-web`, `test-hud-keys`, `test-ui-overhaul`, `test-ui-feedback`, `test-ui-browse`, `test-ui-beta`, `test-ui-review155`, `test-ui-nav-top`, `test-ui-brand-glass`, `test-ui-chapters`); still running: `test-smoke-ui`, `test-ui-review155-round2`, `test-web-durability`, `test-downloads-quality`.
+  Chromium (Playwright's Chromium): all 14 suites passed (`test-smoke-ui` 8 stages, `test-web`, `test-hud-keys`, `test-ui-overhaul` 17/17, `test-ui-feedback` 26/26, `test-ui-browse` 39/39, `test-ui-beta` 20/20, `test-ui-review155` 20/20, `test-ui-review155-round2` 16/16, `test-web-durability` 35/35, `test-ui-nav-top` 54/54, `test-ui-brand-glass` 28/28, `test-ui-chapters` 23/23, `test-downloads-quality` 46 PASS). `test-downloads-quality`'s first run exited 1 in 0 s because Playwright was not at `/opt/node24/lib/node_modules/playwright`; it passed when rerun with `RIWAQ_PLAYWRIGHT=/opt/node-tools/node_modules/playwright`, as in round 6. `npm test` (1608 pass, 0 fail, 1 skipped) and `npm run check` were run again on `6a42b2a`.
   Evidence in `docs/release-0.58/round7/`.
 - **Unchanged.** `package.json` and `package-lock.json` (`ws@8.23.0`,
   `cross-spawn@7.1.2`, WebTorrent not downgraded), the pinned MPV

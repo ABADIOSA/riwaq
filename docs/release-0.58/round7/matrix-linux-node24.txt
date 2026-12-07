@@ -17,5 +17,14 @@ chromium: test-ui-browse exit 0 59s
 chromium: test-ui-beta exit 0 64s
 chromium: test-ui-nav-top exit 0 59s
 chromium: test-web exit 0 61s
-chromium: test-ui-overhaul exit 0 36s
-chromium: test-ui-review155 exit 0 99s
+chromium: test-ui-overhaul exit 0 36s: 17/17 passed
+chromium: test-ui-review155 exit 0 99s: 20/20 passed
+chromium: test-ui-review155-round2 exit 0 58s: 16/16 passed
+chromium: test-web-durability exit 0 12s: 35/35 passed (Chromium 158.0.8127.88)
+chromium: test-downloads-quality exit 1 0s: Error: Cannot find module '/opt/node24/lib/node_modules/playwright' (environment path, the suite never started)
+chromium: test-downloads-quality rerun with RIWAQ_PLAYWRIGHT=/opt/node-tools/node_modules/playwright exit 0 7s: 46 PASS, 0 FAIL
+chromium: test-smoke-ui exit 0 5s: passed true, 8 stages passed
+
+Rerun on 6a42b2a (same code as 52f7c5d):
+npm-test exit=0: ℹ tests 1609 ℹ pass 1608 ℹ fail 0 ℹ skipped 1
+npm-check exit=0

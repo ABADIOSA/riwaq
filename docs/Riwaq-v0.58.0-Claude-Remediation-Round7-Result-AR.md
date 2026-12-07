@@ -335,7 +335,7 @@
 | الفحص | النتيجة |
 | --- | --- |
 | `npm ci` | ناجح |
-| `npm test` | ناجح: 1609 اختبارًا؛ 1608 ناجح، و1 متخطى (`a locked old cache folder…`، يحتاج أعلام مشاركة ملفات Windows). أعيد على المرشّح بعد آخر تعديل اختبار (أدناه) |
+| `npm test` | ناجح: 1609 اختبارًا؛ 1608 ناجح، و1 متخطى (`a locked old cache folder…`، يحتاج أعلام مشاركة ملفات Windows). أعيد على المرشّح `6a42b2a` (الشيفرة نفسها في `52f7c5d`) بالنتيجة نفسها |
 | اختبارات الجولة النموذجية (عشرة ملفات) | 139/139 |
 | `npm run check` | ناجح (بعد تنسيق `tests/hud-lifecycle.test.mjs` في `efd9a37`) |
 | `npm run build` | ناجح |
@@ -347,7 +347,7 @@
 
 | المجموعة | النتيجة | السطر الأخير |
 | --- | --- | --- |
-| `test-smoke-ui` | قيد التشغيل | — |
+| `test-smoke-ui` | ناجح | `passed: true`، ثماني مراحل كلها `passed` |
 | `test-web` | ناجح | Web smoke passed. Screenshots in <repo>/.cache/web-smoke |
 | `test-hud-keys` | ناجح | HUD keyboard: OK |
 | `test-ui-overhaul` | ناجح | 17/17 passed |
@@ -355,12 +355,12 @@
 | `test-ui-browse` | ناجح | 39/39 passed · evidence in <repo>/.cache/ui-rebuild/after |
 | `test-ui-beta` | ناجح | 20/20 passed · evidence in <repo>/.cache/ui-beta |
 | `test-ui-review155` | ناجح | 20/20 passed · evidence in <repo>/.cache/ui-review155 |
-| `test-ui-review155-round2` | قيد التشغيل | — |
-| `test-web-durability` | قيد التشغيل | — |
+| `test-ui-review155-round2` | ناجح | 16/16 passed |
+| `test-web-durability` | ناجح | 35/35 passed (Chromium 158.0.8127.88) |
 | `test-ui-nav-top` | ناجح | 54/54 passed |
 | `test-ui-brand-glass` | ناجح | 28/28 passed |
 | `test-ui-chapters` | ناجح | 23/23 passed |
-| `test-downloads-quality` | قيد التشغيل | — |
+| `test-downloads-quality` | ناجح عند إعادته | 46 PASS، 0 FAIL. فشل أول تشغيل في 0 ثانية لأن Playwright لم يوجد في `/opt/node24/lib/node_modules/playwright` (مسار البيئة، لا الاختبار)، فأعيد بـ`RIWAQ_PLAYWRIGHT=/opt/node-tools/node_modules/playwright` كما في الجولة 6 |
 
 | غير مُشغَّل (يحتاج Windows) | السبب |
 | --- | --- |
