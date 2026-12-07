@@ -183,5 +183,7 @@ test("the Windows dialog rows use this locator and never invoke a button", () =>
   assert.match(native, /enumChildren\(/);
   // No UI Automation Invoke, no keyboard answer to the dialog.
   assert.doesNotMatch(script, /InvokePattern|\.Invoke\(\)/);
-  assert.doesNotMatch(script, /GetDlgItem/);
+  // GetDlgItem searches direct children only: never called again.
+  assert.doesNotMatch(script, /GetDlgItem\s*\(/);
+  assert.doesNotMatch(native, /GetDlgItem\s*\(/);
 });
