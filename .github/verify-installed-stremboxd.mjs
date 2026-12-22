@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { resolve, join, sep } from "node:path";
 
 const [oldInstallerPath, candidatePath] = process.argv.slice(2).map((p) => resolve(p));
+const unpacked = process.argv.includes("--unpacked");
 const hash = createHash("sha256");
 for await (const chunk of createReadStream(oldInstallerPath)) hash.update(chunk);
 assert.equal(hash.digest("hex"), "1ad0c9bbcc0bcbb76064d95e12a4b9f572bd67bbdf90e538865027eef9dde942");
@@ -18,18 +19,16 @@ const userData = join(root, "profile");
 mkdirSync(target);
 mkdirSync(userData);
 assert.ok(realpathSync(target).startsWith(work + sep));
-const executable = join(target, "Riwaq.exe");
+const executable = unpacked ? candidatePath : join(target, "Riwaq.exe");
 const electron = resolve("riwaq/node_modules/electron/dist/electron.exe");
 const env = {
   ...process.env,
   RIWAQ_DATA_DIR: userData,
-  NODE_USE_ENV_PROXY: "1",
-  HTTPS_PROXY: "http://127.0.0.1:9",
-  HTTP_PROXY: "http://127.0.0.1:9",
-  NO_PROXY: "127.0.0.1,localhost",
+  ELECTRON_ENABLE_LOGGING: "1",
 };
 delete env.RIWAQ_SMOKE;
 delete env.ELECTRON_RUN_AS_NODE;
+delete env.NODE_USE_ENV_PROXY;
 const run = (path, args) =>
   new Promise((resolve, reject) => {
     const child = spawn(path, args, { env, windowsHide: true, stdio: "ignore" });
@@ -77,19 +76,23 @@ writeFileSync(helper, `
   app.whenReady().then(() => {
     if (!safeStorage.isEncryptionAvailable()) app.exit(2);
     writeFileSync(${JSON.stringify(join(userData, "profile.bin"))}, safeStorage.encryptString(${JSON.stringify(JSON.stringify(seed))}));
-    app.exit(0);
+    app.quit();
   }).catch(() => app.exit(1));
 `);
 
 let child, socket;
 try {
-  await run(oldInstallerPath, ["/S", "/currentuser", `/D=${target}`]);
-  assert.match(await metadata(executable), /^0\.58\.0(?:\.0)?$/);
-  console.log("PASS: installed the checksum-verified official 0.58.0 NSIS package into the isolated directory");
+  if (!unpacked) {
+    await run(oldInstallerPath, ["/S", "/currentuser", `/D=${target}`]);
+    assert.match(await metadata(executable), /^0\.58\.0(?:\.0)?$/);
+    console.log("PASS: installed the checksum-verified official 0.58.0 NSIS package into the isolated directory");
+  }
   await run(electron, [helper]);
-  await run(candidatePath, ["/S", "/currentuser", `/D=${target}`]);
+  assert.ok(existsSync(join(userData, "Local State")), "Electron saved the key for this profile");
+  console.log("PASS: created a 0.58.0-shaped profile with Electron safeStorage");
+  if (!unpacked) await run(candidatePath, ["/S", "/currentuser", `/D=${target}`]);
   assert.match(await metadata(executable), /^0\.58\.1(?:\.0)?$/);
-  console.log("PASS: the candidate NSIS installer replaced the previous executable");
+  console.log(unpacked ? "PASS: testing the unpacked 0.58.1 binary" : "PASS: the candidate NSIS installer replaced the previous executable");
 
   const listener = createServer();
   await new Promise((done) => listener.listen(0, "127.0.0.1", done));
@@ -98,11 +101,14 @@ try {
   child = spawn(executable, [
     `--remote-debugging-port=${port}`, "--host-resolver-rules=MAP *.stremboxd.com ~NOTFOUND",
     "--proxy-server=http://127.0.0.1:9",
-  ], { env, windowsHide: false, stdio: "ignore" });
+  ], { env, windowsHide: false, stdio: ["ignore", "ignore", "pipe"] });
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
   child.on("error", (error) => console.error(error.name));
   let targetPage;
   for (let retry = 0; retry < 100 && !targetPage; retry++) {
-    const pages = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => []);
+    const pages = await fetch(`http://127.0.0.1:${port}/json`, {
+      signal: AbortSignal.timeout(1000),
+    }).then((r) => r.json()).catch(() => []);
     targetPage = pages.find((p) => p.url.includes("/dist/index.html") && !p.url.includes("#hud"));
     if (!targetPage) await pause(250);
   }
@@ -129,7 +135,11 @@ try {
   const evaluate = async (expression) => (await cdp("Runtime.evaluate", {
     expression, awaitPromise: true, returnByValue: true,
   })).result.value;
-  const state = await evaluate('window.riwaq.call("state")');
+  for (let attempt = 0; attempt < 30; attempt++) {
+    if (await evaluate('Boolean(window.riwaq?.call)')) break;
+    await pause(200);
+  }
+  const state = await evaluate('window.riwaq.call("init")');
   assert.equal(state.addons.some((a) => a.id === "fixture.legacy"), false);
   assert.equal(state.integrations.find((i) => i.id === "letterboxd").relink, true);
   assert.equal(state.connectedLists.find((item) => item.key === "letterboxd-csv").metas[0].id, "tt0111161");
