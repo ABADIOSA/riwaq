@@ -25,6 +25,24 @@ jobs:
         run: |
           npm ci
           node node_modules/electron/install.js
+      - name: Wait for the official build-only artifact
+        shell: pwsh
+        env:
+          RIWAQ_ACTIONS_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $uri = 'https://api.github.com/repos/ABADIOSA/riwaq/actions/runs/51133807289'
+          $headers = @{ Authorization = "Bearer $env:RIWAQ_ACTIONS_TOKEN" }
+          for ($i=0; $i -lt 40; $i++) {
+            $run = Invoke-RestMethod -Uri $uri -Headers $headers
+            if ($run.head_sha -cne '5b83073356cf9c121c1772adfe709daea68c3f04') { throw 'Unexpected build revision.' }
+            if ($run.status -eq 'completed') {
+              if ($run.conclusion -ne 'success') { throw 'The official build failed.' }
+              exit 0
+            }
+            Start-Sleep -Seconds 10
+          }
+          throw 'The official build did not finish in time.'
       - name: Download the official build-only candidate from the tested revision
         uses: actions/download-artifact@v4
         with:
@@ -36,7 +54,7 @@ jobs:
         working-directory: qualification
         shell: pwsh
         run: |
-          $env:ErrorActionPreference = 'Stop'
+          $ErrorActionPreference = 'Stop'
           $installer = './assets/Riwaq-Setup-0.58.1-win-x64.exe'
           $sha = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           if (!(Select-String -Path ./assets/SHA256SUMS.txt -SimpleMatch "$sha  Riwaq-Setup-0.58.1-win-x64.exe")) {
