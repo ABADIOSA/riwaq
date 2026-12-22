@@ -6,7 +6,24 @@ permissions:
   contents: read
   actions: read
 jobs:
+  public-auto-update:
+    if: startsWith(github.event.head_commit.message, 'Check the published 0.58.1 updater')
+    runs-on: windows-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: verification
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.58.0
+          path: previous
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node ./verification/.github/verify-published-updater.mjs ./previous
   original-installer-upgrade:
+    if: ${{ !startsWith(github.event.head_commit.message, 'Check the published 0.58.1 updater') }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
