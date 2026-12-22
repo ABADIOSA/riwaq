@@ -1,0 +1,46 @@
+name: Isolated Stremboxd hotfix upgrade qualification
+on:
+  push:
+    branches: [codex/qualify-stremboxd-170]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-installer-upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: verification
+      - uses: actions/checkout@v4
+        with:
+          ref: 5b83073356cf9c121c1772adfe709daea68c3f04
+          path: qualification/riwaq
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fetch the isolated verification Electron runtime
+        working-directory: qualification/riwaq
+        run: |
+          npm ci
+          node node_modules/electron/install.js
+      - name: Download the official build-only candidate from the tested revision
+        uses: actions/download-artifact@v4
+        with:
+          name: riwaq-win-x64
+          run-id: 51133807289
+          github-token: ${{ github.token }}
+          path: qualification/assets
+      - name: Upgrade official 0.58.0 using the candidate NSIS package
+        working-directory: qualification
+        shell: pwsh
+        run: |
+          $env:ErrorActionPreference = 'Stop'
+          $installer = './assets/Riwaq-Setup-0.58.1-win-x64.exe'
+          $sha = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (!(Select-String -Path ./assets/SHA256SUMS.txt -SimpleMatch "$sha  Riwaq-Setup-0.58.1-win-x64.exe")) {
+            throw 'Candidate installer checksum does not match the build artifact.'
+          }
+          Invoke-WebRequest -Uri 'https://github.com/ABADIOSA/riwaq/releases/download/v0.58.0/Riwaq-Setup-0.58.0-win-x64.exe' -OutFile ./old.exe
+          node ../verification/.github/verify-installed-stremboxd.mjs ./old.exe $installer
