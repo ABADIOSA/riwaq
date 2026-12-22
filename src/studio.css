@@ -621,6 +621,10 @@ body:has(.theater:not(.mini-theater)) {
 .integration-card .settings-fields {
   margin-bottom: 20px;
 }
+/* Letterboxd asks for one long address (issue #170): it takes the row. */
+.integration-letterboxd .settings-fields {
+  grid-template-columns: 1fr;
+}
 .integration-card input {
   font-size: 12px;
 }

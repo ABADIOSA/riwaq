@@ -204,7 +204,6 @@ export default {
     "Choose watchlist.csv, watched.csv or diary.csv from your Letterboxd export",
   "منصة غير معروفة": "Unknown platform",
   "بيانات التطبيق غير صالحة": "Invalid app details",
-  "اسم المستخدم غير صالح": "Invalid user name",
   "Client ID في AniList أرقام فقط": "The AniList Client ID is digits only",
   "المنصة غير مدعومة": "Unsupported platform",
   "احفظ بيانات تطبيق المنصة أولاً": "Save the platform's app details first",
@@ -229,7 +228,6 @@ export default {
   "انتهت جلسة Simkl. اربط الحساب من جديد.":
     "The Simkl session ended. Link the account again.",
   "اربط حساب Simkl أولاً": "Link a Simkl account first",
-  "أدخل اسم مستخدم Letterboxd": "Enter a Letterboxd user name",
   "تغير الحساب أثناء المزامنة": "The account changed during the sync",
   "استجابة مكتبة Trakt غير صالحة": "Invalid Trakt library response",
   "أفلام للمشاهدة": "Films to watch",

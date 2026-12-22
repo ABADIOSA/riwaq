@@ -2,7 +2,7 @@
  * Node's Buffer for the web edition: the npm `buffer` package (imported by path,
  * "buffer/index.js", so Node's tests load the same package, not Node's own),
  * plus the "base64url" encoding it lacks and core/ uses (Spotify's PKCE,
- * the Letterboxd bridge, accounts). Without it those failed only on the web.
+ * accounts). Without it those failed only on the web.
  */
 import { Buffer } from "buffer/index.js";
 

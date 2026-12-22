@@ -33,6 +33,7 @@ import { cleanCollections } from "./collections.mjs";
 import { HOTKEY_ACTIONS, validBinding } from "./hotkeys.mjs";
 import { LOCKABLE_ROOMS } from "./profiles.mjs";
 import { cleanResumeSource, cleanStartPercent } from "./resume.mjs";
+import { onStremboxd, retireBuiltLinks } from "./stremboxd.mjs";
 import {
   validDiscordWebhook,
   validTelegramToken,
@@ -72,7 +73,9 @@ const finite = (value, fallback = 0) =>
 export function isPlainAddon(transportUrl) {
   try {
     const url = new URL(transportUrl);
-    return url.pathname === "/manifest.json" && !url.search;
+    return (
+      !onStremboxd(url) && url.pathname === "/manifest.json" && !url.search
+    );
   } catch {
     return false;
   }
@@ -589,7 +592,7 @@ export function summarizeBackup(header, payload) {
  * nothing about them, and this installation keeps its own. The Discord app
  * ID, always carried, is cleared by an empty one.
  */
-export function restoreState(current, payload) {
+export function restoreState(current, payload, { fromAccount = false } = {}) {
   if (!isObject(payload)) throw new Error("النسخة الاحتياطية تالفة");
   const profiles = cleanProfiles(payload.profiles);
   // Machine-specific paths belong to this installation, not to the backup.
@@ -621,57 +624,63 @@ export function restoreState(current, payload) {
     (payload.live.sources.length || secretsCarried)
       ? cleanLiveSources(payload.live.sources)
       : current.live?.sources || [];
-  return {
-    ...current,
-    profiles,
-    hotkeys,
-    discordAppId: /^\d{17,20}$/.test(payload.discordAppId || "")
-      ? payload.discordAppId
-      : payload.discordAppId === ""
-        ? ""
-        : current.discordAppId || "",
-    addons: [...restoredAddons, ...keptAddons],
-    live: {
-      sources: liveSources,
-      favorites: (Array.isArray(payload.live?.favorites)
-        ? payload.live.favorites
-        : []
-      )
-        .filter((key) => /^[a-f\d]{24}$/.test(key))
-        .slice(0, 5000),
+  // Issue #170: a backup or an account payload from an older Riwaq may
+  // carry a Stremboxd address it built from a Letterboxd user name. It is
+  // retired here as at load, whatever else the payload brings.
+  return retireBuiltLinks(
+    {
+      ...current,
+      profiles,
+      hotkeys,
+      discordAppId: /^\d{17,20}$/.test(payload.discordAppId || "")
+        ? payload.discordAppId
+        : payload.discordAppId === ""
+          ? ""
+          : current.discordAppId || "",
+      addons: [...restoredAddons, ...keptAddons],
+      live: {
+        sources: liveSources,
+        favorites: (Array.isArray(payload.live?.favorites)
+          ? payload.live.favorites
+          : []
+        )
+          .filter((key) => /^[a-f\d]{24}$/.test(key))
+          .slice(0, 5000),
+      },
+      auth:
+        carries("auth") &&
+        isObject(payload.auth) &&
+        shortText(payload.auth.authKey)
+          ? {
+              authKey: payload.auth.authKey,
+              email: String(payload.auth.email || "").slice(0, 320),
+              name: String(payload.auth.name || "").slice(0, 200),
+            }
+          : carries("auth") && payload.auth === null
+            ? null
+            : current.auth || null,
+      providers: carries("providers")
+        ? cleanSecretBag(payload.providers, [
+            "tmdb",
+            "omdb",
+            "mdblist",
+            "fanart",
+            "theintrodb",
+          ])
+        : current.providers || {},
+      integrations: carries("integrations")
+        ? cleanSecretBag(payload.integrations, [
+            "trakt",
+            "letterboxd",
+            "anilist",
+            "simkl",
+            "spotify",
+          ])
+        : current.integrations || {},
+      notify: carries("notify")
+        ? cleanNotify(payload.notify)
+        : current.notify || {},
     },
-    auth:
-      carries("auth") &&
-      isObject(payload.auth) &&
-      shortText(payload.auth.authKey)
-        ? {
-            authKey: payload.auth.authKey,
-            email: String(payload.auth.email || "").slice(0, 320),
-            name: String(payload.auth.name || "").slice(0, 200),
-          }
-        : carries("auth") && payload.auth === null
-          ? null
-          : current.auth || null,
-    providers: carries("providers")
-      ? cleanSecretBag(payload.providers, [
-          "tmdb",
-          "omdb",
-          "mdblist",
-          "fanart",
-          "theintrodb",
-        ])
-      : current.providers || {},
-    integrations: carries("integrations")
-      ? cleanSecretBag(payload.integrations, [
-          "trakt",
-          "letterboxd",
-          "anilist",
-          "simkl",
-          "spotify",
-        ])
-      : current.integrations || {},
-    notify: carries("notify")
-      ? cleanNotify(payload.notify)
-      : current.notify || {},
-  };
+    { fromBackup: !fromAccount },
+  );
 }

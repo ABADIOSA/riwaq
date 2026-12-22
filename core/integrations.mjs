@@ -1,5 +1,5 @@
-import { keyFor, validateManifest, mergeAddons } from "./protocol.mjs";
 import { fields } from "./undo.mjs";
+import { onStremboxd, stremboxdAddress } from "./stremboxd.mjs";
 import {
   ANILIST_API,
   LISTS_QUERY,
@@ -246,20 +246,34 @@ export class Integrations {
     this.inflight = new Set();
   }
   publicState() {
+    // Letterboxd (issue #170) is the Stremboxd addon the viewer pasted from
+    // stremboxd.com: linked while one is installed, whoever installed it.
+    const stremboxd = (this.client.state.addons || []).filter((a) =>
+      onStremboxd(a.transportUrl),
+    ).length;
     return SERVICES.map((id) => {
       const s = this.client.state.integrations?.[id] || {};
+      const letterboxd = id === "letterboxd";
       return {
         id,
-        configured: !!(s.clientId || s.username),
+        configured: !letterboxd && !!(s.clientId || s.username),
         hasSecret: !!s.clientSecret,
-        connected: !!(s.token?.access_token || s.addonKey),
-        username: s.username || "",
+        connected: letterboxd ? stremboxd > 0 : !!s.token?.access_token,
+        username: letterboxd ? "" : s.username || "",
         lastSync: s.lastSync || null,
         trackHistory: !!s.trackHistory,
         scrobble: !!s.scrobble,
         pending: (s.pending || []).length,
         ...(id === "simkl"
           ? { trackingError: s.trackingError || "", resume: !!s.resume }
+          : {}),
+        // A link Riwaq built was retired (core/stremboxd.mjs): ask the
+        // viewer to install the address from stremboxd.com, until one is.
+        ...(letterboxd
+          ? {
+              relink: !!this.client.state.stremboxdRelink && !stremboxd,
+              addonCount: stremboxd,
+            }
           : {}),
         ...(id === "anilist"
           ? {
@@ -286,7 +300,15 @@ export class Integrations {
     trackHistory,
     scrobble,
     resume,
+    relink,
   }) {
+    // Issue #170: a Letterboxd user name was only ever kept to build a
+    // Stremboxd address, which only stremboxd.com may issue. None is taken.
+    if (username !== undefined)
+      throw new Error(
+        "رِواق لا يطلب اسم مستخدم Letterboxd. احصل على رابط إضافتك من stremboxd.com والصقه.",
+      );
+    if (id === "letterboxd") return this.dismissRelink(relink);
     let s = this.get(id);
     for (const value of [clientId, clientSecret])
       if (
@@ -296,14 +318,11 @@ export class Integrations {
           /[\r\n]/.test(value))
       )
         throw new Error("بيانات التطبيق غير صالحة");
-    if (username !== undefined && !/^[\w-]{1,50}$/.test(username))
-      throw new Error("اسم المستخدم غير صالح");
     if (id === "anilist" && clientId?.trim() && !anilistClientId(clientId))
       throw new Error("Client ID في AniList أرقام فقط");
     const changed =
       (clientId?.trim() && s.clientId !== clientId.trim()) ||
-      (clientSecret?.trim() && s.clientSecret !== clientSecret.trim()) ||
-      (username && s.username !== username);
+      (clientSecret?.trim() && s.clientSecret !== clientSecret.trim());
     // One commit (sixth pass, V2): Codex saw a refused opt-in stay in
     // memory and reach a secrets backup and a later save. Refused, the
     // fields this changed go back (a token a provider rotated meanwhile is
@@ -327,7 +346,6 @@ export class Integrations {
         this.configure(s, id, {
           clientId,
           clientSecret,
-          username,
           trackHistory,
           scrobble,
           resume,
@@ -344,7 +362,6 @@ export class Integrations {
       const seal = fields(s, [
         "clientId",
         "clientSecret",
-        "username",
         "trackHistory",
         "scrobble",
         "resume",
@@ -355,7 +372,6 @@ export class Integrations {
       this.configure(s, id, {
         clientId,
         clientSecret,
-        username,
         trackHistory,
         scrobble,
         resume,
@@ -387,14 +403,9 @@ export class Integrations {
     return flag !== "scrobble" || this.allows(id, s, "trackHistory");
   }
   /** The preference part of save(), on the integration `s`. */
-  configure(
-    s,
-    id,
-    { clientId, clientSecret, username, trackHistory, scrobble, resume },
-  ) {
+  configure(s, id, { clientId, clientSecret, trackHistory, scrobble, resume }) {
     if (clientId?.trim()) s.clientId = clientId.trim();
     if (clientSecret?.trim()) s.clientSecret = clientSecret.trim();
-    if (username) s.username = username;
     if (id === "trakt" && typeof trackHistory === "boolean") {
       s.trackHistory = trackHistory;
       if (!trackHistory) {
@@ -441,6 +452,55 @@ export class Integrations {
     this.afterWrite(written, revoke);
     return this.client.publicState();
   }
+  /**
+   * Letterboxd through Stremboxd (issue #170): installs the address the
+   * viewer pasted from stremboxd.com through the normal addon install.
+   * Riwaq never makes the address; it checks it (core/stremboxd.mjs),
+   * reads its manifest like any addon's, and keeps it with the other
+   * configured addons (main only, never on a page or in a plain backup).
+   */
+  async linkStremboxd(input) {
+    this.client.profiles.gate("addons");
+    return this.client.install(stremboxdAddress(input));
+  }
+  /** Closes the notice asking to install the address from stremboxd.com. */
+  dismissRelink(relink) {
+    if (relink !== false) throw new Error("لا يوجد ما يُحفظ لـ Letterboxd");
+    if (this.client.state.stremboxdRelink)
+      this.client.commit(["stremboxdRelink"], () => {
+        this.client.state.stremboxdRelink = false;
+      });
+    return this.client.publicState();
+  }
+  /**
+   * The Letterboxd card can remove a single Stremboxd addon. With several
+   * installed, the viewer chooses which one to remove on the Addons page.
+   */
+  detachStremboxd() {
+    this.client.profiles.gate("addons");
+    const state = this.client.state;
+    const before = state.addons || [];
+    const removed = before.filter((a) => onStremboxd(a.transportUrl));
+    if (removed.length > 1)
+      throw new Error(
+        "اختر إضافة Stremboxd التي تريد إزالتها من صفحة الإضافات.",
+      );
+    if (!removed.length) throw new Error("الإضافة غير موجودة");
+    const [addon] = removed;
+    state.addons = before.filter((a) => a !== addon);
+    this.client.cache.clear();
+    const undo = () => {
+      const now = this.client.state;
+      if (!now.addons.some((a) => a.transportUrl === addon.transportUrl))
+        now.addons.splice(
+          Math.min(before.indexOf(addon), now.addons.length),
+          0,
+          addon,
+        );
+      this.client.cache.clear();
+    };
+    return { undo, revoke: undefined };
+  }
   /** Runs `then` (an external effect) once `written` is durable. */
   afterWrite(written, then) {
     if (typeof then !== "function") return;
@@ -453,6 +513,7 @@ export class Integrations {
    * revoke to send once the write is durable (sixth pass, V2).
    */
   detach(id) {
+    if (id === "letterboxd") return this.detachStremboxd();
     const s = this.get(id);
     const state = this.client.state;
     const owner = this.client.profiles.store.active;
@@ -488,15 +549,6 @@ export class Integrations {
       // Disconnecting forgets the account's suggestions too.
       this.suggestions?.clear();
     }
-    const addons = state.addons;
-    const addon = s.addonKey
-      ? addons.find((a) => keyFor(a.transportUrl) === s.addonKey)
-      : undefined;
-    const addonAt = addon ? addons.indexOf(addon) : -1;
-    if (s.addonKey)
-      state.addons = addons.filter(
-        (a) => keyFor(a.transportUrl) !== s.addonKey,
-      );
     delete state.integrations[id];
     const lists = (state.connectedLists || []).filter((l) => l.service === id);
     state.connectedLists = (state.connectedLists || []).filter(
@@ -523,11 +575,6 @@ export class Integrations {
               // Written with the next save.
             }
         });
-      if (
-        addon &&
-        !now.addons.some((a) => keyFor(a.transportUrl) === s.addonKey)
-      )
-        now.addons.splice(Math.min(addonAt, now.addons.length), 0, addon);
       const kept = this.client.ownerPart(owner, "connectedLists");
       if (Array.isArray(kept))
         for (const list of lists)
@@ -961,34 +1008,18 @@ export class Integrations {
     }
   }
   async sync(id) {
+    // Issue #170: nothing to sync for Letterboxd. The Stremboxd addon the
+    // viewer pasted serves its own lists; Riwaq never builds an address
+    // and sends nothing to Stremboxd here.
+    if (id === "letterboxd")
+      throw new Error(
+        "قوائم Letterboxd تأتي من إضافة Stremboxd نفسها. لتغييرها احصل على رابط جديد من stremboxd.com والصقه.",
+      );
     const s = this.get(id);
     const owner = this.client.profiles.store.active;
     let lists = [];
     let resume = null;
-    if (id === "letterboxd") {
-      if (!s.username) throw new Error("أدخل اسم مستخدم Letterboxd");
-      const config = Buffer.from(
-        JSON.stringify({
-          u: s.username,
-          c: {
-            watchlist: true,
-            popular: false,
-            top250: false,
-            likedFilms: true,
-          },
-          l: [],
-          r: false,
-        }),
-      ).toString("base64url");
-      const url = `https://api.stremboxd.com/${config}/manifest.json`;
-      const manifest = validateManifest(await this.client.request(url));
-      if (this.get(id) !== s) throw new Error("تغير الحساب أثناء المزامنة");
-      this.client.state.addons = mergeAddons(this.client.state.addons, [
-        { transportUrl: url, manifest },
-      ]);
-      this.client.cache.clear();
-      s.addonKey = keyFor(url);
-    } else if (id === "trakt") {
+    if (id === "trakt") {
       const profile = await this.trakt("/users/settings");
       s.username = profile.user?.username || profile.user?.name || "Trakt";
       for (const kind of ["movies", "shows"]) {

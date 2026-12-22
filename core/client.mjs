@@ -15,6 +15,15 @@ import {
   safeSettings,
   webUrl,
 } from "./protocol.mjs";
+import {
+  BUILT_REFUSED,
+  STREMBOXD_SITE,
+  builtByRiwaq,
+  onStremboxd,
+  retireBuiltLinks,
+  stremboxdAddress,
+  stremboxdRequest,
+} from "./stremboxd.mjs";
 import { analyzeStreams, sizeLabel } from "./stream-engine.mjs";
 import {
   applyStreamPrefs,
@@ -301,14 +310,19 @@ export class Client {
   }) {
     this.version = version;
     this.saveData = save;
-    this.request = request;
+    this.request = async (url, init) =>
+      request(url, onStremboxd(url) ? stremboxdRequest(url, init) : init);
     this.requestText = requestText;
     this.api = api;
     // Stremio sign-in/sign-out and import generations (seventh pass, W3).
     this.stremioAuthEpoch = 0;
     this.stremioSyncs = 0;
     const loaded = load();
-    this.state = {
+    // Issue #170: Stremboxd addresses Riwaq built from a Letterboxd user name
+    // are retired before anything can request one (core/stremboxd.mjs). In
+    // memory only; the next save writes it, and a load before then retires
+    // them again.
+    this.state = retireBuiltLinks({
       addons: [],
       favorites: [],
       progress: {},
@@ -316,7 +330,7 @@ export class Client {
       auth: null,
       lastSync: null,
       ...loaded,
-    };
+    });
     this.onboarding = new FirstRun(this, loaded);
     this.state.settings = retireLineless({
       ...DEFAULT_SETTINGS,
@@ -611,26 +625,38 @@ export class Client {
    * new addon switched off, in the same write.
    */
   async install(input, { enabled } = {}) {
-    const transportUrl = normalizeAddon(input);
+    const normalized = normalizeAddon(input);
+    const stremboxd = onStremboxd(normalized);
+    const transportUrl = stremboxd ? stremboxdAddress(normalized) : normalized;
+    const ticket = stremboxd ? this.claim() : null;
+    if (ticket) this.holds(ticket, "addons");
+    // Only stremboxd.com issues Stremboxd addresses (issue #170).
+    if (builtByRiwaq(transportUrl)) throw new Error(BUILT_REFUSED);
     const manifest = validateManifest(await this.request(transportUrl));
     if (manifest.behaviorHints?.configurationRequired)
       throw new Error(
         "أكمل إعداد الإضافة في موقعها أولاً ثم الصق رابط التثبيت المهيأ",
       );
-    await this.commitAsync(["addons"], () => {
-      const known = this.state.addons.some(
-        (a) => a.transportUrl === transportUrl,
-      );
-      this.state.addons = mergeAddons(this.state.addons, [
-        { transportUrl, manifest },
-      ]);
-      if (!known && enabled === false) {
-        const added = this.state.addons.find(
+    await this.commitAsync(
+      stremboxd ? ["addons", "stremboxdRelink"] : ["addons"],
+      () => {
+        if (ticket) this.holds(ticket, "addons");
+        const known = this.state.addons.some(
           (a) => a.transportUrl === transportUrl,
         );
-        if (added) added.enabled = false;
-      }
-    });
+        this.state.addons = mergeAddons(this.state.addons, [
+          { transportUrl, manifest },
+        ]);
+        if (!known && enabled === false) {
+          const added = this.state.addons.find(
+            (a) => a.transportUrl === transportUrl,
+          );
+          if (added) added.enabled = false;
+        }
+        if (stremboxd && this.state.stremboxdRelink)
+          this.state.stremboxdRelink = false;
+      },
+    );
     this.cache.clear();
     return this.publicState();
   }
@@ -745,8 +771,11 @@ export class Client {
           !/\/manifest\.json(?:\?|$)/i.test(addon.transportUrl)
         )
           throw new Error("unsupported");
+        const transportUrl = normalizeAddon(addon.transportUrl);
+        // A Stremboxd address Riwaq built is never taken back (issue #170).
+        if (builtByRiwaq(transportUrl)) throw new Error("retired");
         compatible.push({
-          transportUrl: normalizeAddon(addon.transportUrl),
+          transportUrl,
           manifest: validateManifest(addon.manifest),
         });
       } catch {
@@ -3132,7 +3161,14 @@ export class Client {
 
   configureUrl(key) {
     const url = webUrl(this.addon(key).transportUrl);
+    if (onStremboxd(url)) return STREMBOXD_SITE;
     url.pathname = url.pathname.replace(/\/manifest\.json$/, "/configure");
     return url.toString();
+  }
+  /** Shareable addon list. Stremboxd addresses belong in encrypted backups. */
+  exportAddonUrls() {
+    return this.state.addons
+      .map((addon) => addon.transportUrl)
+      .filter((url) => !onStremboxd(url));
   }
 }

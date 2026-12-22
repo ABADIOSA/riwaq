@@ -1,5 +1,14 @@
 # سجل رِواق — Riwaq changelog
 
+## رِواق 0.58.1 · إصلاح عاجل تجريبي / Beta hotfix
+
+- يتوافق ربط Letterboxd مع سياسة Stremboxd. احصل على رابط الإضافة من stremboxd.com وأضفه من الإعدادات ← الحسابات والربط ← Letterboxd. لا يطلب رِواق كلمة مرور Letterboxd.
+- يزيل الترحيل الروابط التي كان يولّدها رِواق، ويعرض تنبيهًا لإعادة الربط. يحتفظ بالإضافات المثبّتة بروابط رسمية وقوائم CSV المستوردة. تُنقل الروابط الخاصة عبر النسخ الاحتياطية المشفّرة أو مزامنة الحساب عند اختيار تضمين الأسرار.
+- Letterboxd linking follows Stremboxd's third-party policy. Get your addon address from stremboxd.com and paste it under Settings → Accounts & linking → Letterboxd.
+- Riwaq removes addresses it previously generated and prompts affected users to reinstall. It keeps installed addresses issued by Stremboxd and imported CSV lists. Private addresses can be transferred with an encrypted backup or account sync when secrets are included.
+
+[Issue #170](https://github.com/ABADIOSA/riwaq/issues/170) · [Implementation details](STREMBOXD-170.md)
+
 ## رِواق 0.58.0 · تجريبي / Beta — استعادة النافذة وفصول أوضح · Window Restore and Clearer Chapters
 
 ### الجديد

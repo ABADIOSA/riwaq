@@ -1208,6 +1208,7 @@ export async function startBridge({ version, store }) {
         a?.kind === "shows" ? "shows" : "movies",
         String(a?.id || ""),
       ),
+    stremboxdLink: (a) => client.integrations.linkStremboxd(a?.url),
     letterboxdImport: async () => {
       const file = await pickFile({ accept: ".csv,text/csv" });
       if (!file) return null;
@@ -1707,7 +1708,7 @@ export async function startBridge({ version, store }) {
         JSON.stringify(
           {
             format: "riwaq-addons-v1",
-            addons: client.state.addons.map((a) => a.transportUrl),
+            addons: client.exportAddonUrls(),
           },
           null,
           2,

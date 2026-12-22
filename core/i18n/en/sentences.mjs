@@ -165,8 +165,6 @@ export default {
     "An independent client for Stremio addons, with a design inspired by Harbor and a playback experience that learns from Nuvio and the Community edition.",
   "قوائم الأفلام والمسلسلات، مع تسجيل المشاهدة اختياريًا عند إكمال 90% من العمل.":
     "Film and series lists, with optional history tracking when you finish 90% of a title.",
-  "قوائم المشاهدة والإعجابات العامة عبر إضافة Stremboxd، أو استيراد ملفات CSV الرسمية.":
-    "Public watchlists and likes through the Stremboxd addon, or importing the official CSV files.",
   "تتبّع الأنمي: يرفع تقدّمك في AniList عند إكمال الحلقة (اختياري)، ويستورد قائمتي «أشاهده» و«أريد مشاهدته».":
     "Anime tracking: raises your progress on AniList when you finish an episode (optional), and imports your “Watching” and “Plan to watch” lists.",
   "افتح صفحة تطبيقاتك في تراكت (زر «إعدادات الخدمة» فوق) وأنشئ تطبيقاً جديداً بأي اسم.":

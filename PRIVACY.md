@@ -1,6 +1,6 @@
 # Riwaq Privacy Policy
 
-**Version 1.5 · Effective 3 December 2026** · [النسخة العربية](PRIVACY.ar.md)
+**Version 1.6 · Effective 22 December 2026** · [النسخة العربية](PRIVACY.ar.md)
 
 This policy explains what information the Riwaq app handles, where it goes and what you can do about it. It describes the Riwaq desktop app for Windows, the Riwaq web edition and the optional Riwaq account service, as they exist in the version of the code published alongside this file.
 
@@ -90,7 +90,7 @@ Riwaq connects to the services below **from your device**. Their handling of you
 ### 5.2 Sent only when you link or turn on a service
 
 - **Trakt, Simkl, AniList:** sign-in tokens are stored on your device. Importing lists reads your lists. Watch history, scrobbling (Trakt, Simkl) and anime progress (AniList) are **sent only if you turn tracking on**, and then include the titles and episodes you watch and your progress.
-- **Letterboxd:** Riwaq reads a CSV you export yourself, or uses the public Stremboxd bridge if you choose it. Riwaq never asks for your Letterboxd password.
+- **Letterboxd:** Riwaq can read a CSV you export or install an addon address you get from `stremboxd.com` and paste into Settings. Stremboxd receives addon requests with your network address. The addon address may carry your public username, settings or Stremboxd session. Riwaq stores the address encrypted with your addons. Transfers to other devices use encrypted backups or encrypted Riwaq account sync when you choose to include secrets. Linking in Riwaq requires only the address issued by Stremboxd. Riwaq up to 0.58.0 created addon addresses from Letterboxd usernames. The hotfix removes those addresses and the usernames stored to generate them.
 - **Stremio account:** your Stremio sign-in imports your addons and library from Stremio's servers (one-way).
 - **Spotify:** with your own Spotify Client ID, Riwaq controls playback through Spotify Connect and reads your devices and playlists.
 - **Debrid services** (Real-Debrid, AllDebrid, Premiumize, TorBox, Debrid-Link): your key is used to read your account status. **Home servers** (Jellyfin, Emby): your sign-in is sent once to your server to obtain a token.

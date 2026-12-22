@@ -35,6 +35,7 @@ import subtitleDownload from "./en/subtitle-download.mjs";
 import release0560Final from "./en/release-0560-final.mjs";
 import release0570 from "./en/release-0570.mjs";
 import release0580 from "./en/release-0580.mjs";
+import stremboxd170 from "./en/stremboxd-170.mjs";
 
 export default {
   ...core,
@@ -69,6 +70,7 @@ export default {
   ...release0560Final,
   ...release0570,
   ...release0580,
+  ...stremboxd170,
   الإعدادات: "Settings",
   "فلاتر الكتالوج": "Catalog filters",
   "كتالوج الإضافة": "Addon catalog",
