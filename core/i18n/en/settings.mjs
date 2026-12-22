@@ -258,7 +258,6 @@ export default {
   "إعدادات الخدمة": "Service settings",
   "استيراد قائمة «أريد المشاهدة» للأفلام والمسلسلات والأنمي المتطابق مع IMDb.":
     "Imports the “Plan to watch” list for films, series and anime that match on IMDb.",
-  "اسم مستخدم Letterboxd": "Letterboxd username",
   "محفوظ — اتركه فارغًا للاحتفاظ به": "Saved — leave empty to keep it",
   "Client ID من تطبيقك": "Client ID from your app",
   محفوظ: "Saved",
@@ -268,8 +267,6 @@ export default {
   "اضغط «ربط» وأدخل الرمز في صفحة Simkl. التطبيقات القديمة تشتغل بنفس الطريقة لين يوقفها Simkl.":
     "Press “Link” and enter the code on Simkl's page. Older apps work the same way until Simkl retires them.",
   "في خانة Redirect URL اكتب:": "In the Redirect URL box, write:",
-  "عند الربط يُرسل اسم المستخدم العام إلى api.stremboxd.com لجلب القوائم. لا نطلب كلمة مرور Letterboxd.":
-    "When linking, the public username is sent to api.stremboxd.com to fetch the lists. We never ask for your Letterboxd password.",
   "تم ربط AniList": "AniList linked",
   "الصق الرمز من صفحة AniList": "Paste the token from AniList's page",
   تأكيد: "Confirm",

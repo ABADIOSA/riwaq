@@ -1645,7 +1645,9 @@ function ProviderCard({ provider: p, update, act }) {
 function IntegrationCard({ integration: s, update, act, notice }) {
   const [clientId, setClientId] = useState(""),
     [secret, setSecret] = useState(""),
-    [username, setUsername] = useState(s.username),
+    // Letterboxd: the address the viewer copied from stremboxd.com (issue
+    // #170). Kept only until it is installed.
+    [address, setAddress] = useState(""),
     [busy, setBusy] = useState(false),
     [device, setDevice] = useState(null),
     // AniList: the token the viewer copies from its PIN page.
@@ -1689,17 +1691,23 @@ function IntegrationCard({ integration: s, update, act, notice }) {
       id,
       ...(clientId ? { clientId } : {}),
       ...(secret ? { clientSecret: secret } : {}),
-      ...(id === "letterboxd" ? { username } : {}),
     });
   const connect = async () => {
     setBusy(true);
     try {
+      // Riwaq never builds a Stremboxd address: the viewer pastes the one
+      // stremboxd.com issued, and it installs like any addon.
+      if (id === "letterboxd") {
+        if (await update("stremboxdLink", { url: address })) {
+          setAddress("");
+          notice("تم تثبيت إضافة Stremboxd");
+        }
+        return;
+      }
       if (!(await save())) return;
       setClientId("");
       setSecret("");
-      if (id === "letterboxd") {
-        await update("integrationSync", { id });
-      } else if (id === "anilist") {
+      if (id === "anilist") {
         if (await act("openService", { id: "anilistActivate" })) setPin("");
       } else {
         const d = await act("traktLogin", { id });
@@ -1737,22 +1745,49 @@ function IntegrationCard({ integration: s, update, act, notice }) {
         {id === "trakt"
           ? "قوائم الأفلام والمسلسلات، مع تسجيل المشاهدة اختياريًا عند إكمال 90% من العمل."
           : id === "letterboxd"
-            ? "قوائم المشاهدة والإعجابات العامة عبر إضافة Stremboxd، أو استيراد ملفات CSV الرسمية."
+            ? "قوائمك من Letterboxd عبر إضافة Stremboxd التي يصدر رابطها موقع stremboxd.com، أو استيراد ملفات CSV الرسمية."
             : id === "anilist"
               ? "تتبّع الأنمي اختياري عند إكمال الحلقة، واستيراد قوائم المشاهدة والتخطيط والتوقف والمتروك والإعادة والمكتمل من AniList."
               : "استيراد قوائم الأفلام والمسلسلات والأنمي من Simkl حسب حالة المشاهدة، مع تتبّع تشغيل اختياري."}
       </p>
+      {id === "letterboxd" && s.relink && (
+        <>
+          <p className="inline-warning" role="status">
+            أوقف مطوّر Stremboxd روابط الإضافة التي كان رِواق يبنيها من اسم
+            مستخدم Letterboxd، لأن روابطها تصدر من موقعه فقط، فأزالها رِواق.
+            احصل على رابطك من stremboxd.com والصقه هنا لتعود قوائمك.
+          </p>
+          <div className="button-row">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => act("openService", { id: "stremboxd" })}
+            >
+              فتح stremboxd.com <ArrowUpRight size={15} />
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => update("integrationSave", { id, relink: false })}
+            >
+              إخفاء التنبيه
+            </button>
+          </div>
+        </>
+      )}
       {!s.connected && (
         <>
           <div className="settings-fields">
             {id === "letterboxd" ? (
               <label>
-                اسم مستخدم Letterboxd
+                رابط إضافة Stremboxd
                 <input
                   dir="ltr"
-                  value={username || ""}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="username"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="stremio://…/manifest.json"
                 />
               </label>
             ) : (
@@ -1838,10 +1873,23 @@ function IntegrationCard({ integration: s, update, act, notice }) {
             </ol>
           )}
           {id === "letterboxd" && (
-            <p className="subtle">
-              عند الربط يُرسل اسم المستخدم العام إلى api.stremboxd.com لجلب
-              القوائم. لا نطلب كلمة مرور Letterboxd.
-            </p>
+            <>
+              <ol className="subtle trakt-steps">
+                <li>
+                  افتح stremboxd.com بزر «فتح stremboxd.com» واختر قوائمك هناك.
+                </li>
+                <li>
+                  انسخ رابط تثبيت الإضافة الذي يعطيك إياه الموقع، وينتهي بـ{" "}
+                  <code dir="ltr">manifest.json</code>.
+                </li>
+                <li>الصقه هنا واضغط «تثبيت الإضافة».</li>
+              </ol>
+              <p className="subtle">
+                لا يبني رِواق رابط Stremboxd ولا يطلب اسم مستخدم Letterboxd أو
+                كلمة مروره. يتصل فقط بالرابط الذي لصقته، كأي إضافة، ويحفظه مع
+                إضافاتك على هذا الجهاز.
+              </p>
+            </>
           )}
         </>
       )}
@@ -1907,7 +1955,34 @@ function IntegrationCard({ integration: s, update, act, notice }) {
         </div>
       )}
       <div className="button-row">
-        {!s.connected ? (
+        {!s.connected && id === "letterboxd" ? (
+          <>
+            <button
+              disabled={busy || !address.trim()}
+              className="primary"
+              onClick={connect}
+            >
+              {busy ? "جاري التثبيت…" : "تثبيت الإضافة"}
+            </button>
+            {!s.relink && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => act("openService", { id: "stremboxd" })}
+              >
+                فتح stremboxd.com <ArrowUpRight size={15} />
+              </button>
+            )}
+          </>
+        ) : id === "letterboxd" ? (
+          <button
+            className="text-button"
+            disabled={busy}
+            onClick={() => update("integrationDisconnect", { id })}
+          >
+            إزالة إضافة Stremboxd
+          </button>
+        ) : !s.connected ? (
           <button
             disabled={busy || !!device || pin !== null}
             className="primary"
@@ -1973,6 +2048,13 @@ function IntegrationCard({ integration: s, update, act, notice }) {
         )}
       </div>
       {s.lastSync && <p className="subtle">آخر مزامنة: {when(s.lastSync)}</p>}
+      {id === "letterboxd" && s.connected && (
+        <p className="subtle">
+          إضافة Stremboxd مثبتة مع إضافاتك. لتغيير القوائم أزلها، ثم احصل على
+          رابط جديد من stremboxd.com والصقه هنا. إزالتها لا تحذف قوائم CSV
+          المستوردة.
+        </p>
+      )}
       {id === "anilist" && s.connected && s.expiresAt && (
         <p className="subtle">
           ينتهي رمز AniList في {when(s.expiresAt)}؛ بعدها اربط الحساب من جديد.

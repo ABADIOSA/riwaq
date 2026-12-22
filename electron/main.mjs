@@ -2765,6 +2765,9 @@ const methods = {
       a?.kind === "shows" ? "shows" : "movies",
       String(a?.id || ""),
     ),
+  // Issue #170: the address the viewer pasted from stremboxd.com, checked
+  // and installed like any addon; it stays here, as addon addresses do.
+  stremboxdLink: (a) => client.integrations.linkStremboxd(a?.url),
   letterboxdImport: async () => {
     const r = await dialog.showOpenDialog(window, {
       title: t("اختيار تصدير Letterboxd"),

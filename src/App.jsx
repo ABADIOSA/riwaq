@@ -748,6 +748,11 @@ export default function App() {
   const settingsStable = useCallback((tab) => latest.current.settings(tab), []);
   // Trakt's state for the suggestions section, stable between state events.
   const traktAccount = (state.integrations || []).find((i) => i.id === "trakt");
+  // Issue #170: a Stremboxd link Riwaq had built was retired; until the
+  // viewer installs the address from stremboxd.com, Home says so once.
+  const stremboxdRelink = !!(state.integrations || []).find(
+    (i) => i.id === "letterboxd",
+  )?.relink;
   const traktConnected = !!traktAccount?.connected;
   const traktUser = traktAccount?.username || "";
   const traktState = useMemo(
@@ -1280,6 +1285,42 @@ export default function App() {
                             "تقدر تربط حساب ستريميو متى ما بغيت من الإعدادات ← الحسابات والربط.",
                           );
                       }}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                )}
+              {view === "home" &&
+                stremboxdRelink &&
+                !state.settings.quietInterface && (
+                  <div className="connect-banner" role="status">
+                    <span className="banner-icon">
+                      <AlertCircle size={23} />
+                    </span>
+                    <div>
+                      <b>أعد تثبيت إضافة Stremboxd لقوائم Letterboxd.</b>
+                      <p>
+                        روابطها تصدر من stremboxd.com فقط، فأزال رِواق الرابط
+                        الذي كان يبنيه من اسم المستخدم. احصل على رابطك من الموقع
+                        والصقه في الإعدادات.
+                      </p>
+                    </div>
+                    <button
+                      className="text-button"
+                      onClick={() => latest.current.settings("connections")}
+                    >
+                      إعادة التثبيت <ArrowLeftIcon />
+                    </button>
+                    <button
+                      className="connect-banner-close"
+                      title="إخفاء"
+                      aria-label="إخفاء تنبيه Stremboxd"
+                      onClick={() =>
+                        update("integrationSave", {
+                          id: "letterboxd",
+                          relink: false,
+                        })
+                      }
                     >
                       <X size={16} />
                     </button>

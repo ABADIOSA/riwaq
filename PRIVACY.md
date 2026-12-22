@@ -1,6 +1,6 @@
 # Riwaq Privacy Policy
 
-**Version 1.5 · Effective 3 December 2026** · [النسخة العربية](PRIVACY.ar.md)
+**Version 1.6 · Effective 22 December 2026** · [النسخة العربية](PRIVACY.ar.md)
 
 This policy explains what information the Riwaq app handles, where it goes and what you can do about it. It describes the Riwaq desktop app for Windows, the Riwaq web edition and the optional Riwaq account service, as they exist in the version of the code published alongside this file.
 
@@ -90,7 +90,7 @@ Riwaq connects to the services below **from your device**. Their handling of you
 ### 5.2 Sent only when you link or turn on a service
 
 - **Trakt, Simkl, AniList:** sign-in tokens are stored on your device. Importing lists reads your lists. Watch history, scrobbling (Trakt, Simkl) and anime progress (AniList) are **sent only if you turn tracking on**, and then include the titles and episodes you watch and your progress.
-- **Letterboxd:** Riwaq reads a CSV you export yourself, or uses the public Stremboxd bridge if you choose it. Riwaq never asks for your Letterboxd password.
+- **Letterboxd:** Riwaq reads a CSV you export yourself, or installs the Stremboxd addon address you get on `stremboxd.com` and paste into Riwaq. That address is treated like any configured addon: it is stored encrypted on your device with your other addons (it may carry your Stremboxd session), it leaves the device only in a backup or account sync that includes keys and configured addons, and Stremboxd's server receives Riwaq's requests to it, with your network address, as any addon does. Riwaq never builds a Stremboxd address, and never sends your Letterboxd user name or asks for your Letterboxd password. Riwaq up to 0.58.0 built that address itself from your Letterboxd user name and sent the name to `api.stremboxd.com` when you linked; that is no longer allowed by Stremboxd, and this version deletes the stored user name and removes those addresses.
 - **Stremio account:** your Stremio sign-in imports your addons and library from Stremio's servers (one-way).
 - **Spotify:** with your own Spotify Client ID, Riwaq controls playback through Spotify Connect and reads your devices and playlists.
 - **Debrid services** (Real-Debrid, AllDebrid, Premiumize, TorBox, Debrid-Link): your key is used to read your account status. **Home servers** (Jellyfin, Emby): your sign-in is sent once to your server to obtain a token.

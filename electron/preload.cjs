@@ -129,6 +129,7 @@ const allowed = new Set([
   "traktPoll",
   "anilistConnect",
   "letterboxdImport",
+  "stremboxdLink",
   "openService",
   "playerCommand",
   "playerKey",

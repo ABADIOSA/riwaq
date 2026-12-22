@@ -1208,6 +1208,7 @@ export async function startBridge({ version, store }) {
         a?.kind === "shows" ? "shows" : "movies",
         String(a?.id || ""),
       ),
+    stremboxdLink: (a) => client.integrations.linkStremboxd(a?.url),
     letterboxdImport: async () => {
       const file = await pickFile({ accept: ".csv,text/csv" });
       if (!file) return null;

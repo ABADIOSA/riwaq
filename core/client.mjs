@@ -15,6 +15,7 @@ import {
   safeSettings,
   webUrl,
 } from "./protocol.mjs";
+import { BUILT_REFUSED, builtByRiwaq, retireBuiltLinks } from "./stremboxd.mjs";
 import { analyzeStreams, sizeLabel } from "./stream-engine.mjs";
 import {
   applyStreamPrefs,
@@ -308,7 +309,11 @@ export class Client {
     this.stremioAuthEpoch = 0;
     this.stremioSyncs = 0;
     const loaded = load();
-    this.state = {
+    // Issue #170: Stremboxd addresses Riwaq built from a Letterboxd user name
+    // are retired before anything can request one (core/stremboxd.mjs). In
+    // memory only; the next save writes it, and a load before then retires
+    // them again.
+    this.state = retireBuiltLinks({
       addons: [],
       favorites: [],
       progress: {},
@@ -316,7 +321,7 @@ export class Client {
       auth: null,
       lastSync: null,
       ...loaded,
-    };
+    });
     this.onboarding = new FirstRun(this, loaded);
     this.state.settings = retireLineless({
       ...DEFAULT_SETTINGS,
@@ -612,6 +617,8 @@ export class Client {
    */
   async install(input, { enabled } = {}) {
     const transportUrl = normalizeAddon(input);
+    // Only stremboxd.com issues Stremboxd addresses (issue #170).
+    if (builtByRiwaq(transportUrl)) throw new Error(BUILT_REFUSED);
     const manifest = validateManifest(await this.request(transportUrl));
     if (manifest.behaviorHints?.configurationRequired)
       throw new Error(
@@ -745,8 +752,11 @@ export class Client {
           !/\/manifest\.json(?:\?|$)/i.test(addon.transportUrl)
         )
           throw new Error("unsupported");
+        const transportUrl = normalizeAddon(addon.transportUrl);
+        // A Stremboxd address Riwaq built is never taken back (issue #170).
+        if (builtByRiwaq(transportUrl)) throw new Error("retired");
         compatible.push({
-          transportUrl: normalizeAddon(addon.transportUrl),
+          transportUrl,
           manifest: validateManifest(addon.manifest),
         });
       } catch {

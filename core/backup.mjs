@@ -33,6 +33,7 @@ import { cleanCollections } from "./collections.mjs";
 import { HOTKEY_ACTIONS, validBinding } from "./hotkeys.mjs";
 import { LOCKABLE_ROOMS } from "./profiles.mjs";
 import { cleanResumeSource, cleanStartPercent } from "./resume.mjs";
+import { retireBuiltLinks } from "./stremboxd.mjs";
 import {
   validDiscordWebhook,
   validTelegramToken,
@@ -621,7 +622,10 @@ export function restoreState(current, payload) {
     (payload.live.sources.length || secretsCarried)
       ? cleanLiveSources(payload.live.sources)
       : current.live?.sources || [];
-  return {
+  // Issue #170: a backup or an account payload from an older Riwaq may
+  // carry a Stremboxd address it built from a Letterboxd user name. It is
+  // retired here as at load, whatever else the payload brings.
+  return retireBuiltLinks({
     ...current,
     profiles,
     hotkeys,
@@ -673,5 +677,5 @@ export function restoreState(current, payload) {
     notify: carries("notify")
       ? cleanNotify(payload.notify)
       : current.notify || {},
-  };
+  });
 }

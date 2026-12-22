@@ -262,29 +262,6 @@ test("changing application credentials clears token and pending history but pres
   assert.equal(c.state.integrations.trakt.token, undefined);
   assert.equal(c.publicState().integrations[0].pending, 0);
 });
-test("Letterboxd public bridge installs a configured addon without passwords and disconnect removes it", async () => {
-  let seen;
-  const c = create(async (url) => {
-    seen = url;
-    return {
-      id: "stremboxd",
-      name: "Letterboxd",
-      version: "1.0",
-      resources: ["catalog"],
-      types: ["movie"],
-      catalogs: [{ id: "letterboxd-watchlist", type: "movie" }],
-    };
-  });
-  c.integrations.save({ id: "letterboxd", username: "public_user" });
-  await c.integrations.sync("letterboxd");
-  const encoded = new URL(seen).pathname.split("/")[1];
-  const config = JSON.parse(Buffer.from(encoded, "base64url"));
-  assert.equal(config.u, "public_user");
-  assert.equal(config.c.watchlist, true);
-  assert.equal(c.state.addons.length, 1);
-  c.integrations.disconnect("letterboxd");
-  assert.equal(c.state.addons.length, 0);
-});
 test("CSV parses quoted titles and commas, rejects truncation and only accepts exact TMDB title/year matches", async () => {
   const rows = parseCsv(
     '\uFEFFDate,Name,Year\r\n2026-01-01,"Film, \"\"One\"\"",2001\r\n',

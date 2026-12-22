@@ -165,7 +165,7 @@ test("the shims give Node's own bytes, so backups cross between editions", async
   );
 });
 
-test("the browser's Buffer speaks base64url, which Spotify, Letterboxd and accounts use", () => {
+test("the browser's Buffer speaks base64url, which Spotify and accounts use", () => {
   // The npm polyfill, not Node's own Buffer: 0.39.0 shipped without this,
   // so Spotify linking failed on the web only.
   assert.notEqual(WebBuffer, Buffer);

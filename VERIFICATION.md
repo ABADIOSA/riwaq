@@ -1,5 +1,27 @@
 # Verification — Riwaq
 
+## 2026-12-22 — Issue #170 hotfix: Riwaq no longer builds Stremboxd addresses (Claude; Linux and Chromium; unreleased, awaiting Codex's review)
+
+[ABADIOSA/riwaq#170](https://github.com/ABADIOSA/riwaq/issues/170).
+Branch `claude/admiring-fermat-nrqw0c` from `efe0411`. Read
+[docs/STREMBOXD-170.md](docs/STREMBOXD-170.md).
+
+- Linux container, Node 24.24.0, `npm ci`. `npm test`: 1,624 tests, 1,623
+  pass, 0 fail, 1 skipped (the existing Windows-only file-sharing test).
+  `tests/stremboxd.test.mjs` 16/16; every request in it is a local stub.
+- `npm run check`, `npm run build` and `npm run build:web` pass.
+- Chromium against the built web edition: `node scripts/test-ui-stremboxd.mjs`
+  10/10 (a 0.58.0-shaped backup restored through the real file chooser, the
+  Home notice and the Letterboxd card in Arabic and English and at 390 px,
+  a foreign and the built address refused with no request, a pasted
+  `stremio://` address installed, Remove, hiding the notice across a
+  reload). One Stremboxd request in the run, the pasted address's manifest,
+  answered inside the browser. `node scripts/test-web.mjs` and
+  `node scripts/test-ui-overhaul.mjs` (17/17) pass.
+- Not run: the desktop app on Windows, a real stremboxd.com address (neither
+  the site nor its backend was contacted), a real account sync with a
+  device on 0.58.0 (unit tests only). No version bump or release.
+
 ## 2026-12-07 — 0.58.0 Beta final release qualification
 
 **GO for Beta with the owner's accepted limitations.** Native Windows and
