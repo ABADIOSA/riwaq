@@ -36,6 +36,10 @@
 
 اختر أحدث إصدار منشور من [صفحة الإصدارات](https://github.com/ABADIOSA/riwaq/releases)، واستخدم `SHA256SUMS.txt` للتحقق من البصمة. الملف غير موقّع بشهادة ناشر ويندوز، فقد يظهر تنبيه SmartScreen.
 
+### الإصلاح العاجل 0.58.1 · تجريبي
+
+احصل على رابط إضافة Letterboxd من [Stremboxd](https://stremboxd.com)، والصقه في الإعدادات ← الحسابات والربط ← Letterboxd. يظهر تنبيه إعادة الربط لمن استخدم طريقة الربط القديمة. تبقى الروابط الرسمية المثبّتة وقوائم CSV المستوردة.
+
 ### الجديد في 0.58.0 · تجريبي
 
 - **استعادة النافذة بعد التصغير** تحسّنت عودة أدوات المشغّل، وتوفّر الواجهة خيار التعافي عند تعليقها.
@@ -118,6 +122,10 @@ Riwaq brings Stremio addons into a right-to-left Arabic interface, also availabl
 | In the browser, nothing to install    | [abadiosa.github.io/riwaq](https://abadiosa.github.io/riwaq/) |
 
 Choose the newest published release from the [releases page](https://github.com/ABADIOSA/riwaq/releases) and use `SHA256SUMS.txt` to verify the files. The files carry no Windows publisher signature, so SmartScreen may warn.
+
+### 0.58.1 hotfix · Beta
+
+Get your Letterboxd addon address from [Stremboxd](https://stremboxd.com) and paste it under Settings → Accounts & linking → Letterboxd. Riwaq prompts affected users to reinstall the addon. Installed addresses from Stremboxd and imported CSV lists are preserved.
 
 ### What's new in 0.58.0 · Beta
 

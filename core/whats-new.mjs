@@ -7,6 +7,21 @@
 
 export const WHATS_NEW = [
   {
+    version: "0.58.1",
+    title: "تحديث عاجل لربط Letterboxd",
+    items: [
+      "احصل على رابط إضافة Letterboxd من stremboxd.com والصقه في الإعدادات ← الحسابات والربط ← Letterboxd.",
+      "إذا استخدمت طريقة الربط السابقة، فسيظهر تنبيه يرشدك لإعادة الربط. تبقى الإضافات المثبّتة برابط رسمي وقوائم CSV المستوردة.",
+    ],
+    en: {
+      title: "Letterboxd integration hotfix",
+      items: [
+        "Get your Letterboxd addon address from stremboxd.com and paste it under Settings → Accounts & linking → Letterboxd.",
+        "If you used the previous linking method, Riwaq prompts you to reinstall the addon. Addons installed with official addresses and imported CSV lists are preserved.",
+      ],
+    },
+  },
+  {
     version: "0.58.0",
     title: "استعادة النافذة وفصول أوضح",
     items: [

@@ -33,6 +33,7 @@ import {
 } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { collectBackup, restoreState } from "./backup.mjs";
+import { keepLetterboxdCsv } from "./stremboxd.mjs";
 import { keepSignIn, same, withKnownSettings } from "./sync-merge.mjs";
 import {
   carriesSecrets,
@@ -413,7 +414,9 @@ export class AccountHub {
       // The records belong to the account's bag, never to the state.
       const bag = this.bag;
       if (bag && carriesSecrets(payload)) bag.clears = readClears(payload);
-      client.state = restoreState(client.state, stripClears(payload));
+      client.state = restoreState(client.state, stripClears(payload), {
+        fromAccount: true,
+      });
       if (client.state.profiles.list.some((p) => p.id === active))
         client.state.profiles.active = active;
       profiles.ensure();
@@ -801,17 +804,21 @@ export class AccountHub {
               const merged = settleClears(
                 bag.base,
                 local,
-                withKnownSettings(
-                  keepSignIn(
-                    bag.base,
-                    local,
-                    remote,
-                    mergeWithClears(bag.base, local, remote, {
-                      prefer,
-                      kept: this.clearsOf(bag),
-                    }),
-                  ),
+                keepLetterboxdCsv(
+                  pulled.envelope.app,
                   local,
+                  withKnownSettings(
+                    keepSignIn(
+                      bag.base,
+                      local,
+                      remote,
+                      mergeWithClears(bag.base, local, remote, {
+                        prefer,
+                        kept: this.clearsOf(bag),
+                      }),
+                    ),
+                    local,
+                  ),
                 ),
               );
               // Records alone change nothing this device holds: they never

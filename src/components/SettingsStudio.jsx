@@ -1783,6 +1783,7 @@ function IntegrationCard({ integration: s, update, act, notice }) {
                 رابط إضافة Stremboxd
                 <input
                   dir="ltr"
+                  type="password"
                   autoComplete="off"
                   spellCheck={false}
                   value={address}
@@ -1887,7 +1888,8 @@ function IntegrationCard({ integration: s, update, act, notice }) {
               <p className="subtle">
                 لا يبني رِواق رابط Stremboxd ولا يطلب اسم مستخدم Letterboxd أو
                 كلمة مروره. يتصل فقط بالرابط الذي لصقته، كأي إضافة، ويحفظه مع
-                إضافاتك على هذا الجهاز.
+                إضافاتك. لنقل الرابط، استخدم نسخة احتياطية مشفّرة تشمل الأسرار
+                أو فعّل مزامنة الأسرار في حساب رِواق.
               </p>
             </>
           )}
@@ -1974,6 +1976,10 @@ function IntegrationCard({ integration: s, update, act, notice }) {
               </button>
             )}
           </>
+        ) : id === "letterboxd" && s.addonCount > 1 ? (
+          <p className="subtle">
+            اختر إضافة Stremboxd التي تريد إزالتها من صفحة الإضافات.
+          </p>
         ) : id === "letterboxd" ? (
           <button
             className="text-button"

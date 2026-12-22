@@ -18,6 +18,7 @@
  * Pure and browser-safe. Error messages never carry the address: a pasted
  * address can hold a Stremboxd session.
  */
+import { compareVersions, parseVersion } from "./updates.mjs";
 
 /** The only page Riwaq sends the viewer to for an address. */
 export const STREMBOXD_SITE = "https://stremboxd.com";
@@ -35,20 +36,14 @@ export function isStremboxdHost(hostname) {
   return host === SITE_HOST || host.endsWith(`.${SITE_HOST}`);
 }
 
-/** True when an installed addon's address is on a Stremboxd host. */
+/** True when an address belongs to the Stremboxd domain. */
 export function onStremboxd(transportUrl) {
   try {
-    const url = new URL(String(transportUrl));
-    return url.protocol === "https:" && isStremboxdHost(url.hostname);
+    return isStremboxdHost(new URL(String(transportUrl)).hostname);
   } catch {
     return false;
   }
 }
-
-const keysOf = (value) =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? Object.keys(value).sort().join(",")
-    : null;
 
 function decodeSegment(segment) {
   const base64 = segment
@@ -66,7 +61,9 @@ function decodeSegment(segment) {
  * `https://api.stremboxd.com/<config>/manifest.json`, where `<config>` is
  * base64url JSON holding exactly `u` (the user name), `c` (watchlist and
  * liked films on, popular and top 250 off), an empty `l` and `r: false`.
- * Every Riwaq release from 0.2 to 0.58.0 wrote that shape, and only it.
+ * Match the exact JSON serialization Riwaq wrote, including field order.
+ * The official site historically issued unsigned configurations too, but
+ * writes catalogs, lists and ratings before the user name.
  * Spellings a server may read as the same address are the same address
  * here too: any scheme a Stremio app accepts, a trailing dot on the host,
  * a port, a query, empty path segments, any path after the configuration,
@@ -90,33 +87,39 @@ export function builtByRiwaq(transportUrl) {
   // names the user.
   const parts = url.pathname.split("/").filter(Boolean);
   if (!parts.length) return false;
-  let config;
   try {
     const segment = decodeURIComponent(parts[0]);
-    if (!/^[A-Za-z0-9_+-]{1,4096}={0,2}$/.test(segment)) return false;
-    config = JSON.parse(decodeSegment(segment));
+    if (!/^[A-Za-z0-9_+\/-]{1,4096}={0,2}$/.test(segment)) return false;
+    return /^\{"u":"[\w-]{1,50}","c":\{"watchlist":true,"popular":false,"top250":false,"likedFilms":true\},"l":\[\],"r":false\}$/.test(
+      decodeSegment(segment),
+    );
   } catch {
     return false;
   }
-  return (
-    keysOf(config) === "c,l,r,u" &&
-    typeof config.u === "string" &&
-    config.u.length > 0 &&
-    config.u.length <= 200 &&
-    keysOf(config.c) === "likedFilms,popular,top250,watchlist" &&
-    config.c.watchlist === true &&
-    config.c.popular === false &&
-    config.c.top250 === false &&
-    config.c.likedFilms === true &&
-    Array.isArray(config.l) &&
-    config.l.length === 0 &&
-    config.r === false
-  );
 }
 
 /** Said when a Riwaq-built address comes back (pasted, imported, synced). */
 export const BUILT_REFUSED =
   "هذا رابط Stremboxd قديم بناه رِواق من اسم المستخدم، وأوقفه مطوّر Stremboxd. احصل على رابط إضافتك من stremboxd.com والصقه.";
+
+/** Keep the addon's private address on its HTTPS origin. */
+export function stremboxdRequest(url, init) {
+  if (builtByRiwaq(url)) throw new Error(BUILT_REFUSED);
+  const address = new URL(url);
+  if (
+    address.protocol !== "https:" ||
+    address.username ||
+    address.password ||
+    address.port
+  )
+    throw new Error("رابط Stremboxd غير صالح");
+  return {
+    ...init,
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    redirect: "error",
+  };
+}
 
 /**
  * The address the viewer pasted, ready for the normal addon install, or an
@@ -128,7 +131,11 @@ export const BUILT_REFUSED =
 export function stremboxdAddress(input) {
   const text = typeof input === "string" ? input.trim() : "";
   if (!text) throw new Error("الصق رابط الإضافة من stremboxd.com");
-  if (text.length > MAX_ADDRESS || /[\s\u0000-\u001f\u007f]/.test(text))
+  if (
+    text.length > MAX_ADDRESS ||
+    /[\\\s\u0000-\u001f\u007f]/.test(text) ||
+    !/^(?:https?|stremio):\/\/[^/]/i.test(text)
+  )
     throw new Error("رابط Stremboxd غير صالح");
   let url;
   try {
@@ -148,7 +155,7 @@ export function stremboxdAddress(input) {
     throw new Error(
       "هذا ليس رابط إضافة من Stremboxd. لإضافات أخرى استخدم صفحة الإضافات.",
     );
-  if (!/\/manifest\.json$/i.test(url.pathname))
+  if (!url.pathname.endsWith("/manifest.json"))
     throw new Error(
       "هذا ليس رابط إضافة. في stremboxd.com اختر قوائمك ثم انسخ رابط التثبيت.",
     );
@@ -162,33 +169,57 @@ export function stremboxdAddress(input) {
  * Letterboxd user name it kept to build them. Every other addon (one
  * installed by hand, one pasted from stremboxd.com, any configured addon)
  * and every Letterboxd CSV list stays. When a link was retired, the
- * Letterboxd entry keeps only `relink: true`, which asks the viewer once to
- * install the address from stremboxd.com. Returns the same object when
+ * device keeps a local relink prompt. Account sync cannot reset a dismissed
+ * prompt. An explicit restore of an older backup can ask again. Returns the same object when
  * nothing needed to change, so a call on every load or restore is free.
  */
-export function retireBuiltLinks(state) {
+export function retireBuiltLinks(state, { fromBackup = false } = {}) {
   if (!state || typeof state !== "object") return state;
   const addons = Array.isArray(state.addons) ? state.addons : [];
   const kept = addons.filter((addon) => !builtByRiwaq(addon?.transportUrl));
   const entry = state.integrations?.letterboxd;
-  const legacy =
-    entry &&
-    typeof entry === "object" &&
-    ["username", "addonKey", "lastSync"].some((key) => key in entry);
-  if (kept.length === addons.length && !legacy) return state;
-  const linked = kept.length !== addons.length || !!(legacy && entry.addonKey);
+  if (kept.length === addons.length && entry === undefined) return state;
+  const linked =
+    kept.length !== addons.length || !!(entry?.addonKey || entry?.relink);
   const out = { ...state };
   if (kept.length !== addons.length) out.addons = kept;
-  if (entry && typeof entry === "object") {
-    const { username, addonKey, lastSync, ...rest } = entry;
-    out.integrations = {
-      ...state.integrations,
-      letterboxd: linked ? { ...rest, relink: true } : rest,
-    };
-  } else if (linked)
-    out.integrations = {
-      ...(state.integrations || {}),
-      letterboxd: { relink: true },
-    };
+  if (entry !== undefined) {
+    out.integrations = { ...state.integrations };
+    delete out.integrations.letterboxd;
+  }
+  if (linked && (fromBackup || out.stremboxdRelink === undefined))
+    out.stremboxdRelink = true;
   return out;
+}
+
+/**
+ * The old Letterboxd sync and disconnect both cleared CSV imports along
+ * with the generated addon. Keep a local import if an affected client sent
+ * a snapshot without it. Keep remote edits and respect profile deletion.
+ */
+export function keepLetterboxdCsv(app, local, merged) {
+  const writer = parseVersion(app);
+  const profiles = merged.profiles;
+  if (
+    !writer ||
+    compareVersions(writer, "0.58.0") > 0 ||
+    !Array.isArray(profiles?.list)
+  )
+    return merged;
+  let data;
+  for (const { id } of profiles.list.filter(Boolean)) {
+    const bucket = profiles.data?.[id];
+    if (!bucket) continue;
+    const lists = Array.isArray(bucket.connectedLists)
+      ? bucket.connectedLists
+      : [];
+    if (lists.some((list) => list?.key === "letterboxd-csv")) continue;
+    const csv = local.profiles?.data?.[id]?.connectedLists?.find(
+      (list) => list?.key === "letterboxd-csv",
+    );
+    if (!csv) continue;
+    data ||= { ...profiles.data };
+    data[id] = { ...bucket, connectedLists: [...lists, csv] };
+  }
+  return data ? { ...merged, profiles: { ...profiles, data } } : merged;
 }

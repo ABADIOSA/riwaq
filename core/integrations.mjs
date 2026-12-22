@@ -248,9 +248,9 @@ export class Integrations {
   publicState() {
     // Letterboxd (issue #170) is the Stremboxd addon the viewer pasted from
     // stremboxd.com: linked while one is installed, whoever installed it.
-    const stremboxd = (this.client.state.addons || []).some((a) =>
+    const stremboxd = (this.client.state.addons || []).filter((a) =>
       onStremboxd(a.transportUrl),
-    );
+    ).length;
     return SERVICES.map((id) => {
       const s = this.client.state.integrations?.[id] || {};
       const letterboxd = id === "letterboxd";
@@ -258,7 +258,7 @@ export class Integrations {
         id,
         configured: !letterboxd && !!(s.clientId || s.username),
         hasSecret: !!s.clientSecret,
-        connected: letterboxd ? stremboxd : !!s.token?.access_token,
+        connected: letterboxd ? stremboxd > 0 : !!s.token?.access_token,
         username: letterboxd ? "" : s.username || "",
         lastSync: s.lastSync || null,
         trackHistory: !!s.trackHistory,
@@ -269,7 +269,12 @@ export class Integrations {
           : {}),
         // A link Riwaq built was retired (core/stremboxd.mjs): ask the
         // viewer to install the address from stremboxd.com, until one is.
-        ...(letterboxd ? { relink: !!s.relink && !stremboxd } : {}),
+        ...(letterboxd
+          ? {
+              relink: !!this.client.state.stremboxdRelink && !stremboxd,
+              addonCount: stremboxd,
+            }
+          : {}),
         ...(id === "anilist"
           ? {
               expiresAt: s.token?.expiresAt || null,
@@ -456,47 +461,42 @@ export class Integrations {
    */
   async linkStremboxd(input) {
     this.client.profiles.gate("addons");
-    const address = stremboxdAddress(input);
-    await this.client.install(address);
-    // The address from the site answers the notice for good.
-    if (this.client.state.integrations?.letterboxd?.relink)
-      this.dismissRelink(false);
-    return this.client.publicState();
+    return this.client.install(stremboxdAddress(input));
   }
   /** Closes the notice asking to install the address from stremboxd.com. */
   dismissRelink(relink) {
     if (relink !== false) throw new Error("لا يوجد ما يُحفظ لـ Letterboxd");
-    if (this.client.state.integrations?.letterboxd?.relink)
-      this.client.commit(["integrations"], () => {
-        delete this.client.state.integrations.letterboxd.relink;
+    if (this.client.state.stremboxdRelink)
+      this.client.commit(["stremboxdRelink"], () => {
+        this.client.state.stremboxdRelink = false;
       });
     return this.client.publicState();
   }
   /**
-   * Letterboxd's disconnect (issue #170): removes every Stremboxd addon, as
-   * the Addons page would, and the notice. Imported CSV lists stay: they
-   * are the viewer's own, not part of the addon.
+   * The Letterboxd card can remove a single Stremboxd addon. With several
+   * installed, the viewer chooses which one to remove on the Addons page.
    */
   detachStremboxd() {
     this.client.profiles.gate("addons");
     const state = this.client.state;
     const before = state.addons || [];
     const removed = before.filter((a) => onStremboxd(a.transportUrl));
-    const entry = state.integrations?.letterboxd;
-    state.addons = before.filter((a) => !onStremboxd(a.transportUrl));
-    if (state.integrations) delete state.integrations.letterboxd;
+    if (removed.length > 1)
+      throw new Error(
+        "اختر إضافة Stremboxd التي تريد إزالتها من صفحة الإضافات.",
+      );
+    if (!removed.length) throw new Error("الإضافة غير موجودة");
+    const [addon] = removed;
+    state.addons = before.filter((a) => a !== addon);
     this.client.cache.clear();
     const undo = () => {
       const now = this.client.state;
-      for (const addon of removed)
-        if (!now.addons.some((a) => a.transportUrl === addon.transportUrl))
-          now.addons.splice(
-            Math.min(before.indexOf(addon), now.addons.length),
-            0,
-            addon,
-          );
-      const bag = (now.integrations ||= {});
-      if (entry && !bag.letterboxd) bag.letterboxd = entry;
+      if (!now.addons.some((a) => a.transportUrl === addon.transportUrl))
+        now.addons.splice(
+          Math.min(before.indexOf(addon), now.addons.length),
+          0,
+          addon,
+        );
       this.client.cache.clear();
     };
     return { undo, revoke: undefined };

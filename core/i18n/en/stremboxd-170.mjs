@@ -37,8 +37,10 @@ export default {
     "Copy the addon install address the site gives you, which ends in",
   "الصقه هنا واضغط «تثبيت الإضافة».":
     "Paste it here and press “Install addon”.",
-  "لا يبني رِواق رابط Stremboxd ولا يطلب اسم مستخدم Letterboxd أو كلمة مروره. يتصل فقط بالرابط الذي لصقته، كأي إضافة، ويحفظه مع إضافاتك على هذا الجهاز.":
-    "Riwaq does not build a Stremboxd address, and never asks for your Letterboxd user name or password. It only contacts the address you pasted, like any addon, and keeps it with your addons on this device.",
+  "لا يبني رِواق رابط Stremboxd ولا يطلب اسم مستخدم Letterboxd أو كلمة مروره. يتصل فقط بالرابط الذي لصقته، كأي إضافة، ويحفظه مع إضافاتك. لنقل الرابط، استخدم نسخة احتياطية مشفّرة تشمل الأسرار أو فعّل مزامنة الأسرار في حساب رِواق.":
+    "Riwaq keeps the address you paste with your other addons. To transfer it, use an encrypted backup that includes secrets or turn on secret sync in your Riwaq account. You can link it without entering a Letterboxd username or password in Riwaq.",
+  "اختر إضافة Stremboxd التي تريد إزالتها من صفحة الإضافات.":
+    "To remove a Stremboxd addon, select it on the Addons page.",
   "جاري التثبيت…": "Installing…",
   "تثبيت الإضافة": "Install addon",
   "تم تثبيت إضافة Stremboxd": "Stremboxd addon installed",

@@ -3612,7 +3612,7 @@ const methods = {
       JSON.stringify(
         {
           format: "riwaq-addons-v1",
-          addons: client.state.addons.map((a) => a.transportUrl),
+          addons: client.exportAddonUrls(),
         },
         null,
         2,

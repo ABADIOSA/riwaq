@@ -16,6 +16,7 @@ import { keyFor } from "../core/protocol.mjs";
 import {
   BUILT_REFUSED,
   builtByRiwaq,
+  keepLetterboxdCsv,
   retireBuiltLinks,
   stremboxdAddress,
 } from "../core/stremboxd.mjs";
@@ -330,7 +331,8 @@ test("loading an older state retires only the address Riwaq built, without a req
     ],
   );
   assert.equal(c.state.addons[2].enabled, false, "kept exactly as it was");
-  assert.deepEqual(c.state.integrations.letterboxd, { relink: true });
+  assert.equal(c.state.integrations.letterboxd, undefined);
+  assert.equal(c.state.stremboxdRelink, true);
   assert.deepEqual(c.state.integrations.trakt, {
     clientId: "trakt-app",
     clientSecret: "trakt-secret",
@@ -362,13 +364,15 @@ test("the migration asks to reinstall, is idempotent and leaves a clean state al
     addons: [],
     integrations: { letterboxd: { username: "someone" } },
   });
-  assert.deepEqual(typed.integrations.letterboxd, {});
+  assert.equal(typed.integrations.letterboxd, undefined);
+  assert.equal(typed.stremboxdRelink, undefined);
   // A legacy link whose addon was already removed still asks once.
   const removed = retireBuiltLinks({
     addons: [],
     integrations: { letterboxd: { username: "someone", addonKey: "k" } },
   });
-  assert.deepEqual(removed.integrations.letterboxd, { relink: true });
+  assert.equal(removed.integrations.letterboxd, undefined);
+  assert.equal(removed.stremboxdRelink, true);
 });
 
 test("only the exact shape Riwaq wrote is recognized as built by Riwaq", () => {
@@ -385,6 +389,12 @@ test("only the exact shape Riwaq wrote is recognized as built by Riwaq", () => {
     r: false,
   };
   for (const other of [
+    {
+      c: { popular: false, top250: false, watchlist: true, likedFilms: true },
+      l: [],
+      r: false,
+      u: base.u,
+    },
     { ...base, c: { ...base.c, popular: true } },
     { ...base, l: ["https://boxd.it/abc"] },
     { ...base, r: true },
@@ -448,7 +458,8 @@ test("a backup from an older Riwaq has the built address retired on restore", ()
     false,
   );
   assert.equal(restored.addons.length, 2);
-  assert.deepEqual(restored.integrations.letterboxd, { relink: true });
+  assert.equal(restored.integrations.letterboxd, undefined);
+  assert.equal(restored.stremboxdRelink, true);
   // Through the real restore too.
   const { c } = create();
   c.state.addons = legacyState().addons;
@@ -488,14 +499,14 @@ test("an account payload from a device still on 0.58.0 cannot bring the built ad
     c.state.addons.map((a) => a.transportUrl),
     [SITE_ADDRESS],
   );
-  assert.equal(c.state.integrations.letterboxd.username, undefined);
+  assert.equal(c.state.integrations.letterboxd, undefined);
   assert.doesNotMatch(JSON.stringify(c.state), /public_user/);
 });
 
 test("the notice closes on request or once an address from the site is installed", async () => {
   const dismissed = create(legacyState());
   dismissed.c.integrations.save({ id: "letterboxd", relink: false });
-  assert.deepEqual(dismissed.c.state.integrations.letterboxd, {});
+  assert.equal(dismissed.c.state.stremboxdRelink, false);
   assert.ok(dismissed.writes.length > 0, "the choice is written");
   assert.throws(
     () => dismissed.c.integrations.save({ id: "letterboxd" }),
@@ -503,7 +514,7 @@ test("the notice closes on request or once an address from the site is installed
   );
   const linked = create(legacyState());
   await linked.c.integrations.linkStremboxd(SITE_ADDRESS);
-  assert.equal(linked.c.state.integrations.letterboxd.relink, undefined);
+  assert.equal(linked.c.state.stremboxdRelink, false);
   // Removing the new addon later does not bring the notice back.
   linked.c.integrations.disconnect("letterboxd");
   const lb = linked.c
@@ -550,6 +561,99 @@ test("removing Stremboxd removes its addons only, keeps CSV lists, and is undone
     ["https://v3-cinemeta.strem.io/manifest.json"],
   );
   assert.equal(c.state.connectedLists.length, 1, "the CSV list stays");
+});
+
+test("Stremboxd requests omit credentials and referrers and never follow redirects", async () => {
+  const options = [];
+  const { c } = create(
+    {
+      addons: [
+        { transportUrl: SITE_ADDRESS, manifest: manifest() },
+        {
+          transportUrl: "https://example.test/manifest.json",
+          manifest: manifest(),
+        },
+      ],
+    },
+    {
+      request: async (_url, init) => {
+        options.push(init);
+        return manifest();
+      },
+    },
+  );
+  await c.integrations.linkStremboxd(SITE_ADDRESS);
+  await c.request(
+    SITE_ADDRESS.replace("/manifest.json", "/catalog/movie/list.json"),
+  );
+  await c.request("https://example.test/manifest.json");
+  assert.deepEqual(options, [
+    { credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" },
+    { credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" },
+    undefined,
+  ]);
+  assert.equal(c.configureUrl(keyFor(SITE_ADDRESS)), "https://stremboxd.com");
+  assert.deepEqual(c.exportAddonUrls(), ["https://example.test/manifest.json"]);
+  await assert.rejects(c.request(legacyAddress("test")), {
+    message: BUILT_REFUSED,
+  });
+  assert.equal(options.length, 3);
+});
+
+test("a dismissed migration notice stays dismissed after later old-account pulls", () => {
+  const { c } = create(legacyState());
+  const old = create();
+  old.c.state.addons = legacyState().addons;
+  old.c.state.integrations = legacyState().integrations;
+  const payload = collectBackup(old.c.state, { includeSecrets: true }).payload;
+  c.integrations.save({ id: "letterboxd", relink: false });
+  c.account.apply(payload);
+  assert.equal(c.state.stremboxdRelink, false);
+  assert.equal(c.state.integrations.letterboxd, undefined);
+  assert.ok(c.state.addons.every((a) => !builtByRiwaq(a.transportUrl)));
+  assert.equal(c.account.collect(true).integrations.letterboxd, undefined);
+});
+
+test("an old sync cannot erase a local CSV import, replace a newer import or revive a deleted profile", () => {
+  const csv = { key: "letterboxd-csv", metas: [{ id: "tt0111161" }] };
+  const edited = { ...csv, metas: [{ id: "tt0068646" }] };
+  const local = {
+    profiles: {
+      data: {
+        a: { connectedLists: [csv] },
+        b: { connectedLists: [csv] },
+        deleted: { connectedLists: [csv] },
+      },
+    },
+  };
+  const merged = {
+    profiles: {
+      list: [{ id: "a" }, { id: "b" }],
+      data: { a: { connectedLists: [] }, b: { connectedLists: [edited] } },
+    },
+  };
+  assert.deepEqual(keepLetterboxdCsv("0.58.0-beta.2", local, merged), {
+    profiles: {
+      ...merged.profiles,
+      data: { a: { connectedLists: [csv] }, b: { connectedLists: [edited] } },
+    },
+  });
+  assert.equal(keepLetterboxdCsv("0.58.1", local, merged), merged);
+});
+
+test("the Letterboxd card cannot remove several manually installed Stremboxd addons", async () => {
+  const { c } = create();
+  const second = SITE_ADDRESS.replace(TOKEN, "second-site-address");
+  await c.install(SITE_ADDRESS);
+  await c.install(second, { enabled: false });
+  assert.throws(() => c.integrations.disconnect("letterboxd"), /صفحة الإضافات/);
+  assert.deepEqual(
+    c.state.addons.map((a) => [a.transportUrl, a.enabled]),
+    [
+      [SITE_ADDRESS, true],
+      [second, false],
+    ],
+  );
 });
 
 test("profiles share the Stremboxd addon, keep their own CSV lists, and a locked Addons room refuses changes", async () => {

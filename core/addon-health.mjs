@@ -6,6 +6,7 @@
  * addresses (which can carry tokens) never leave main. Browser-safe.
  */
 import { keyFor } from "./protocol.mjs";
+import { onStremboxd, stremboxdRequest } from "./stremboxd.mjs";
 
 export const SLOW_MS = 3000;
 
@@ -70,11 +71,15 @@ export async function probeUrl(
   { timeout = 8000, headers = {} } = {},
 ) {
   const started = Date.now();
-  const response = await fetcher(url, {
+  const init = {
     redirect: "manual",
     signal: AbortSignal.timeout(timeout),
     headers,
-  });
+  };
+  const response = await fetcher(
+    url,
+    onStremboxd(url) ? stremboxdRequest(url, init) : init,
+  );
   await response.body?.cancel?.().catch(() => {});
   return {
     status: response.status,
